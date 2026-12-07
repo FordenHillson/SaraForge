@@ -63,9 +63,12 @@
 
   .step-btn {
     position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     border: none;
     background: transparent;
-    padding: 8px 10px;
+    padding: 7px 11px;
     border-radius: var(--radius-sm);
     font-size: 12px;
     font-weight: 500;
@@ -80,14 +83,14 @@
     }
 
     &[aria-current="step"] {
-      color: var(--ink-primary);
-      background-color: var(--bg-subtle);
-      box-shadow: var(--shadow-border);
+      color: var(--accent-blue);
+      background-color: var(--tint-blue);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 28%, transparent);
 
       &::after {
         content: "";
         position: absolute;
-        inset-inline: 8px;
+        inset-inline: 10px;
         inset-block-end: 0;
         border-block-end: 2px solid var(--accent-blue);
       }
@@ -101,6 +104,13 @@
     flex-shrink: 0;
   }
 
+  .topbar-sep {
+    inline-size: 1px;
+    block-size: 20px;
+    background-color: var(--ring-color);
+    margin-inline: 2px;
+  }
+
   .workspace-main {
     min-block-size: 0;
     overflow-y: auto;
@@ -108,6 +118,11 @@
     background-color: var(--bg-subtle);
     display: flex;
     flex-direction: column;
+  }
+
+  .workspace-main.is-studio {
+    overflow: hidden;
+    padding: 12px 16px;
   }
 
   .workspace-container {
@@ -133,10 +148,11 @@
 
   .split-studio {
     display: grid;
-    grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
-    gap: 16px;
+    grid-template-columns: minmax(276px, 320px) minmax(0, 1fr);
+    gap: 12px;
     flex: 1;
     min-block-size: 0;
+    block-size: 100%;
     align-items: stretch;
   }
 
@@ -244,8 +260,8 @@
   /* Glyph Canvas Editor Surface */
   .canvas-stage {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(270px, 320px);
-    gap: 16px;
+    grid-template-columns: minmax(0, 1fr) 310px;
+    gap: 12px;
     flex: 1;
     min-block-size: 0;
     align-items: stretch;
@@ -258,16 +274,96 @@
     min-block-size: 0;
   }
 
+  .canvas-options-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-subtle);
+    box-shadow: var(--shadow-border);
+    font-size: 12px;
+  }
+
+  .canvas-editor-shell {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 8px;
+    flex: 1;
+    min-block-size: 0;
+    align-items: stretch;
+  }
+
+  .tool-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 4px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-subtle);
+    box-shadow: var(--shadow-border);
+    overflow-y: auto;
+  }
+
+  .tool-rail-btn {
+    position: relative;
+    inline-size: 34px;
+    block-size: 34px;
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--ink-secondary);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color var(--transition-fast), color var(--transition-fast),
+      box-shadow var(--transition-fast);
+
+    &:hover {
+      background-color: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    &[aria-pressed="true"] {
+      background-color: var(--tint-blue);
+      color: var(--accent-blue);
+      box-shadow: 0 0 0 1.5px var(--accent-blue);
+    }
+  }
+
+  .tool-rail-key {
+    position: absolute;
+    inset-block-end: 2px;
+    inset-inline-end: 3px;
+    font-family: var(--font-mono);
+    font-size: 8.5px;
+    font-weight: 600;
+    line-height: 1;
+    opacity: 0.78;
+    pointer-events: none;
+  }
+
+  .tool-rail-sep {
+    inline-size: 24px;
+    block-size: 1px;
+    background-color: var(--ring-strong);
+    margin-block: 3px;
+    flex-shrink: 0;
+  }
+
   .glyph-canvas-wrap {
     flex: 1;
-    min-block-size: 320px;
+    min-block-size: 260px;
     background-color: var(--bg-canvas);
     box-shadow: var(--shadow-border);
     border-radius: var(--radius-sm);
-    display: grid;
-    place-items: center;
-    padding: 12px;
-    overflow: auto;
+    display: block;
+    padding: 0;
+    overflow: hidden;
     position: relative;
 
     &[data-drag-active="true"] {
@@ -276,9 +372,25 @@
 
     canvas {
       display: block;
-      cursor: crosshair;
+      inline-size: 100%;
+      block-size: 100%;
       touch-action: none;
     }
+  }
+
+  .canvas-zoom-hud {
+    position: absolute;
+    inset-block-end: 10px;
+    inset-inline-end: 10px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--radius-md);
+    background-color: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+    backdrop-filter: blur(8px);
+    box-shadow: var(--shadow-card);
+    z-index: 5;
   }
 
   .studio-inspector-col {
@@ -286,8 +398,106 @@
     flex-direction: column;
     gap: 10px;
     min-block-size: 0;
+    overflow: hidden;
+  }
+
+  .studio-inspector-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+    min-block-size: 0;
     overflow-y: auto;
     padding-inline-end: 2px;
+  }
+
+  .inspector-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    padding: 3px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-subtle);
+    box-shadow: var(--shadow-border);
+    flex-shrink: 0;
+  }
+
+  .inspector-tab-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-block-size: 30px;
+    padding: 4px 8px;
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--ink-secondary);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
+
+    &:hover {
+      color: var(--ink-primary);
+    }
+
+    &[aria-selected="true"] {
+      background-color: var(--bg-canvas);
+      color: var(--ink-primary);
+      box-shadow: var(--shadow-border);
+    }
+  }
+
+  .inspector-dot {
+    inline-size: 6px;
+    block-size: 6px;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }
+
+  .slot-filter-row {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .slot-legend {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--ink-secondary);
+    padding-inline: 2px;
+  }
+
+  .slot-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .slot-legend-dot {
+    inline-size: 7px;
+    block-size: 7px;
+    border-radius: 1.5px;
+  }
+
+  .toolbar-inline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .input-sm,
+  .select-sm {
+    min-block-size: 30px;
+    padding-inline: 8px;
+    padding-block: 3px;
+    font-size: 12px;
   }
 
   .import-drop-banner {
@@ -364,11 +574,15 @@
   }
 
   @media (max-width: 1040px) {
+    .workspace-main.is-studio {
+      overflow-y: auto;
+    }
     .split-studio,
     .split-metrics,
     .canvas-stage,
     .grid-2,
-    .grid-3 {
+    .grid-3,
+    .mode-card-grid {
       grid-template-columns: 1fr;
     }
     .studio-left-panel,

@@ -1,9 +1,9 @@
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, ImagePlus } from "lucide-react";
 import { api } from "../lib/tauriApi";
 import type { Dict, Locale } from "../i18n/useI18n";
 import type { CoverageReport, SaraForgeProject } from "../types/project";
+import { MIcon } from "../components/MIcon";
 import { PreviewPane } from "../components/PreviewPane";
 
 interface Step4GamePreviewProps {
@@ -149,16 +149,16 @@ export function Step4GamePreview({
             ))}
           </div>
 
-          <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <div className="toolbar-inline">
+            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
               <label className="field-label" htmlFor="prev-size">
                 Size
               </label>
               <input
                 id="prev-size"
                 type="number"
-                className="input tnum"
-                style={{ inlineSize: "74px" }}
+                className="input input-sm tnum"
+                style={{ inlineSize: "68px" }}
                 min={12}
                 max={96}
                 value={fontSize}
@@ -177,7 +177,7 @@ export function Step4GamePreview({
 
             <select
               aria-label="Preview backdrop"
-              className="select"
+              className="select select-sm"
               style={{ width: "auto" }}
               value={backdrop}
               onChange={(e) => setBackdrop(e.target.value as "dark" | "light" | "checker")}
@@ -187,13 +187,9 @@ export function Step4GamePreview({
               <option value="checker">{dict.labels.backdropChecker}</option>
             </select>
 
-            <button
-              type="button"
-              className="btn btn-blue btn-sm"
-              onClick={() => onGoStep(4)}
-            >
+            <button type="button" className="btn btn-blue btn-sm" onClick={() => onGoStep(4)}>
               <span>{locale === "th" ? "ถัดไป: ส่งออกไฟล์" : "Next: Export"}</span>
-              <ArrowRight size={13} aria-hidden="true" />
+              <MIcon name="arrow_forward" size={15} />
             </button>
           </div>
         </div>
@@ -216,7 +212,10 @@ export function Step4GamePreview({
 
       {/* 3-Way Shaping Comparison */}
       <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-        <strong style={{ fontSize: "13.5px" }}>{dict.labels.compare3Way}</strong>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+          <MIcon name="compare" size={18} style={{ color: "var(--accent-blue)" }} />
+          <strong style={{ fontSize: "13.5px" }}>{dict.labels.compare3Way}</strong>
+        </span>
         <div className="grid-3">
           <PreviewPane
             project={project}
@@ -227,6 +226,8 @@ export function Step4GamePreview({
             showGuides={showGuides}
             locale={locale}
             title={dict.labels.modeShaped}
+            accentTone="info"
+            iconName="auto_awesome"
           />
           <PreviewPane
             project={project}
@@ -237,6 +238,8 @@ export function Step4GamePreview({
             showGuides={showGuides}
             locale={locale}
             title={dict.labels.modeRaw}
+            accentTone="danger"
+            iconName="report_problem"
           />
           <PreviewPane
             project={project}
@@ -247,6 +250,8 @@ export function Step4GamePreview({
             showGuides={showGuides}
             locale={locale}
             title={dict.labels.modePua}
+            accentTone="pink"
+            iconName="extension"
           />
         </div>
 
@@ -268,9 +273,12 @@ export function Step4GamePreview({
       {/* Game Screenshot Backdrop Overlay */}
       <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-          <strong style={{ fontSize: "13.5px" }}>{dict.labels.backdropGame}</strong>
-          <label className="btn btn-sm" style={{ cursor: "pointer" }}>
-            <ImagePlus size={13} aria-hidden="true" />
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+            <MIcon name="sports_esports" size={18} style={{ color: "var(--accent-emerald)" }} />
+            <strong style={{ fontSize: "13.5px" }}>{dict.labels.backdropGame}</strong>
+          </span>
+          <label className="btn btn-sm btn-tinted" style={{ cursor: "pointer" }}>
+            <MIcon name="add_photo_alternate" size={16} />
             <span>{locale === "th" ? "อัปโหลดสกรีนช็อตเกม…" : "Upload Screenshot…"}</span>
             <input
               type="file"
@@ -288,31 +296,48 @@ export function Step4GamePreview({
             borderRadius: "var(--radius-sm)",
             overflow: "hidden",
             boxShadow: "var(--shadow-border)",
-            background: "#18181b",
-            display: "grid",
-            placeItems: "end center",
+            background: "linear-gradient(180deg, #18181b 0%, #09090b 100%)",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: screenshotUrl ? "flex-end" : "space-between",
+            alignItems: "center",
+            padding: "16px",
           }}
         >
-          {screenshotUrl && (
+          {screenshotUrl ? (
             <img
               src={screenshotUrl}
               alt="Uploaded game screenshot"
               style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }}
             />
+          ) : (
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#a1a1aa", fontSize: "12px", paddingTop: "12px" }}>
+              <MIcon name="wallpaper" size={18} />
+              <span>
+                {locale === "th"
+                  ? "อัปโหลดภาพฉากเกม (16:9) เพื่อลองเทียบซับไตเติลหรือ HUD จริงด้านล่าง"
+                  : "Upload a game screenshot above to preview dialogue / HUD text in context"}
+              </span>
+            </div>
           )}
           <div
             style={{
               position: "relative",
-              margin: "18px",
               padding: "12px 18px",
               borderRadius: "var(--radius-sm)",
-              background: "rgba(10, 10, 12, 0.82)",
+              background: "rgba(10, 10, 12, 0.84)",
               boxShadow: "0 0 0 1px rgba(255,255,255,0.16)",
               maxInlineSize: "90%",
               overflowX: "auto",
             }}
           >
-            {overlayPreviewUrl && <img src={overlayPreviewUrl} alt="Simulated game dialogue overlay" />}
+            {overlayPreviewUrl && (
+              <img
+                src={overlayPreviewUrl}
+                alt="Simulated game dialogue overlay"
+                style={{ display: "block", maxInlineSize: "100%", blockSize: "auto" }}
+              />
+            )}
           </div>
         </div>
       </div>

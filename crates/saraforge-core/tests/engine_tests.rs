@@ -3,6 +3,10 @@ use rustybuzz::{Face as BuzzFace, UnicodeBuffer};
 use saraforge_core::atlas::bitmap::{export_bmfont_files, preview_bmfont_atlas};
 use saraforge_core::atlas::sdf::export_sdf_files;
 use saraforge_core::batch::run_batch_export;
+use saraforge_core::bridge::{
+    export_bridge_png_512, export_bridge_png_pixel, export_bridge_svg, import_bridge_png_512,
+    import_bridge_png_pixel, import_bridge_svg, BridgeGhostSpec,
+};
 use saraforge_core::coverage::compute_coverage_report;
 use saraforge_core::font_io::{collect_supported_codepoints, inspect_font_bytes, list_ttc_faces, read_font_bytes};
 use saraforge_core::glyph_convert::{
@@ -531,4 +535,152 @@ fn test_single_glyph_ko_kai_end_to_end() {
     assert!(summary.files.iter().any(|f| f.path.ends_with(".fnt")));
     assert!(summary.files.iter().any(|f| f.path.ends_with("_tmp.json")));
     let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[test]
+fn test_external_bridge_svg_png_pixel_roundtrip() {
+    use saraforge_core::project::{GlyphContour, PathPoint};
+
+    let project = SaraForgeProject::new_blank(CreationMode::Pixel, "BridgeTest");
+
+    let ghost_glyph = EditableGlyph {
+        codepoint: 0x0E01,
+        advance_width: 520,
+        lsb: 40,
+        pixel_bitmap: None,
+        contours: vec![GlyphContour {
+            points: vec![
+                PathPoint { x: 80.0, y: 0.0, on_curve: true },
+                PathPoint { x: 80.0, y: 500.0, on_curve: true },
+                PathPoint { x: 420.0, y: 500.0, on_curve: true },
+                PathPoint { x: 420.0, y: 0.0, on_curve: true },
+            ],
+        }],
+        anchors: Vec::new(),
+        origin: GlyphOrigin::Imported,
+    };
+    let ghost_spec = BridgeGhostSpec {
+        glyph: Some(ghost_glyph),
+        show: true,
+        scale: 1.0,
+        offset_x: 0.0,
+        offset_y: 0.0,
+    };
+
+    // 1. SVG Bridge Roundtrip on upper vowel 'ิ' (0x0E34) placed high above Cap (~y=650..760)
+    // Verify <g id="saraforge-guides"> (containing guides + ghost) is ignored AND X/Y coordinates stay 1:1!
+    let sara_i = EditableGlyph {
+        codepoint: 0x0E34,
+        advance_width: 0,
+        lsb: 0,
+        pixel_bitmap: None,
+        contours: vec![GlyphContour {
+            points: vec![
+                PathPoint { x: 120.0, y: 650.0, on_curve: true },
+                PathPoint { x: 120.0, y: 760.0, on_curve: true },
+                PathPoint { x: 360.0, y: 760.0, on_curve: true },
+                PathPoint { x: 360.0, y: 650.0, on_curve: true },
+            ],
+        }],
+        anchors: Vec::new(),
+        origin: GlyphOrigin::VectorDrawn,
+    };
+    let svg_text = export_bridge_svg(&sara_i, &project, Some(&ghost_spec));
+    assert!(svg_text.contains("id=\"saraforge-guides\""));
+    assert!(svg_text.contains("data-saraforge-origin-x"));
+    let reimported_svg = import_bridge_svg(0x0E34, &svg_text, &project).unwrap();
+    assert!(!reimported_svg.contours.is_empty());
+    assert_eq!(reimported_svg.advance_width, 0, "Combining mark must retain 0 advance");
+    let min_x = reimported_svg
+        .contours
+        .iter()
+        .flat_map(|c| c.points.iter().map(|p| p.x))
+        .fold(f64::INFINITY, f64::min);
+    let min_y = reimported_svg
+        .contours
+        .iter()
+        .flat_map(|c| c.points.iter().map(|p| p.y))
+        .fold(f64::INFINITY, f64::min);
+    assert!((min_x - 120.0).abs() < 2.0, "Bridge SVG X must match origin_x 1:1 (got {min_x})");
+    assert!(
+        min_y > 550.0,
+        "Bridge SVG import must keep upper vowel above consonant cap height (got min_y={min_y})"
+    );
+
+    // Also verify empty glyph + guides + ghost yields Err ("No editable vector shapes") -> guides & ghost stripped!
+    let empty_glyph = EditableGlyph {
+        codepoint: 0x0E01,
+        advance_width: 520,
+        lsb: 40,
+        pixel_bitmap: None,
+        contours: Vec::new(),
+        anchors: Vec::new(),
+        origin: GlyphOrigin::VectorDrawn,
+    };
+    let empty_svg = export_bridge_svg(&empty_glyph, &project, Some(&ghost_spec));
+    assert!(import_bridge_svg(0x0E01, &empty_svg, &project).is_err());
+
+    // 2. PNG 1024x1024 Bridge Roundtrip:
+    // Untouched empty canvas containing all 5 pink/blue/gray guides + text labels + pastel ghost MUST yield 0 contours!
+    let untouched_png = export_bridge_png_512(&empty_glyph, &project, Some(&ghost_spec)).unwrap();
+    let untouched_decoded = image::load_from_memory(&untouched_png).unwrap();
+    assert_eq!(untouched_decoded.width(), 1024);
+    assert_eq!(untouched_decoded.height(), 1024);
+    let untouched_reimported = import_bridge_png_512(0x0E01, &untouched_png, &project).unwrap();
+    assert!(
+        untouched_reimported.contours.is_empty(),
+        "Untouched 1024px Bridge PNG with guides, labels, and ghost must yield 0 user contours"
+    );
+
+    // Painted upper stroke keeps artboard X & altitude while skipping guides + ghost
+    let png_bytes = export_bridge_png_512(&sara_i, &project, Some(&ghost_spec)).unwrap();
+    let reimported_png = import_bridge_png_512(0x0E34, &png_bytes, &project).unwrap();
+    assert!(!reimported_png.contours.is_empty());
+    let png_min_x = reimported_png
+        .contours
+        .iter()
+        .flat_map(|c| c.points.iter().map(|p| p.x))
+        .fold(f64::INFINITY, f64::min);
+    let png_min_y = reimported_png
+        .contours
+        .iter()
+        .flat_map(|c| c.points.iter().map(|p| p.y))
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        (png_min_x - 120.0).abs() < 15.0,
+        "Bridge PNG 1024px must preserve X relative to origin_x (got {png_min_x})"
+    );
+    assert!(
+        png_min_y > 550.0,
+        "Bridge PNG 1024px import must keep artboard altitude (got png_min_y={png_min_y})"
+    );
+
+    // 3. PNG Pixel 1:1 Bridge Roundtrip: every bool cell matches identically
+    let gw = project.pixel_grid.width;
+    let gh = project.pixel_grid.height;
+    let mut cells = vec![false; (gw * gh) as usize];
+    for r in 9..17 {
+        cells[(r * gw + 5) as usize] = true;
+        cells[(r * gw + 10) as usize] = true;
+    }
+    for c in 5..=10 {
+        cells[(9 * gw + c) as usize] = true;
+    }
+    let px_glyph = EditableGlyph {
+        codepoint: 0x0E01,
+        advance_width: 500,
+        lsb: 40,
+        pixel_bitmap: Some(PixelBitmap {
+            width: gw,
+            height: gh,
+            cells: cells.clone(),
+        }),
+        contours: Vec::new(),
+        anchors: Vec::new(),
+        origin: GlyphOrigin::PixelDrawn,
+    };
+    let px_png = export_bridge_png_pixel(&px_glyph, &project).unwrap();
+    let decoded_px = import_bridge_png_pixel(0x0E01, &px_png, &project).unwrap();
+    assert_eq!(decoded_px.pixel_bitmap.as_ref().unwrap().cells, cells);
+    assert!(!decoded_px.contours.is_empty());
 }

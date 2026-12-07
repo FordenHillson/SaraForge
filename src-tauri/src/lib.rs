@@ -1,3 +1,4 @@
+mod bridge_watch;
 mod commands;
 
 use commands::AppState;
@@ -40,6 +41,12 @@ pub fn run() {
             commands::export_batch_cmd,
             commands::render_bytes_png_base64,
             commands::open_folder_in_explorer,
+            commands::read_image_data_url_cmd,
+            commands::export_and_open_bridge_glyph_cmd,
+            commands::export_and_watch_bridge_folder_cmd,
+            commands::reload_bridge_file_cmd,
+            commands::stop_bridge_watch_cmd,
+            commands::get_bridge_status_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SaraForge application");

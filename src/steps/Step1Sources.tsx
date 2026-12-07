@@ -1,6 +1,5 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useState } from "react";
-import { FolderSearch, Layers, Sparkles, Trash2, Upload } from "lucide-react";
 import { api, pickFontFile } from "../lib/tauriApi";
 import type { Dict, Locale } from "../i18n/useI18n";
 import type {
@@ -12,6 +11,7 @@ import type {
   SaraForgeProject,
   SystemFontItem,
 } from "../types/project";
+import { MIcon } from "../components/MIcon";
 import { SystemFontDialog } from "../components/SystemFontDialog";
 
 interface Step1SourcesProps {
@@ -81,7 +81,14 @@ export function Step1Sources({
         setSummaries((prev) => ({ ...prev, [slot]: undefined }));
       }
     });
-  }, [project.sources.base_font?.path, project.sources.base_font?.face_index, project.sources.thai_font?.path, project.sources.thai_font?.face_index, project.sources.fallback_font?.path, project.sources.fallback_font?.face_index]);
+  }, [
+    project.sources.base_font?.path,
+    project.sources.base_font?.face_index,
+    project.sources.thai_font?.path,
+    project.sources.thai_font?.face_index,
+    project.sources.fallback_font?.path,
+    project.sources.fallback_font?.face_index,
+  ]);
 
   const assignFont = async (slot: SlotTarget, path: string, faceIndex = 0) => {
     try {
@@ -139,48 +146,34 @@ export function Step1Sources({
     }
   };
 
-  const renderFontSlot = (slot: SlotTarget, title: string) => {
+  const slotIconMap: Record<SlotTarget, { icon: string; color: string }> = {
+    base_font: { icon: "font_download", color: "var(--accent-blue)" },
+    thai_font: { icon: "translate", color: "var(--accent-pink)" },
+    fallback_font: { icon: "extension", color: "var(--accent-amber)" },
+  };
+
+  const renderFontSlotBody = (slot: SlotTarget) => {
     const src = project.sources[slot];
     const sum = summaries[slot];
     const faces = ttcFaces[slot];
 
     return (
-      <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-          <span style={{ fontWeight: 600, fontSize: "13.5px" }}>{title}</span>
-          {src && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label={dict.actions.clearSource}
-              onClick={() =>
-                onChange({
-                  ...project,
-                  sources: { ...project.sources, [slot]: null },
-                })
-              }
-            >
-              <Trash2 size={13} aria-hidden="true" />
-              <span>{dict.actions.clearSource}</span>
-            </button>
-          )}
-        </div>
-
+      <>
         {src ? (
           <div className="panel-subtle" style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
               <strong style={{ fontSize: "13px" }}>{sum?.family_name || src.family_name}</strong>
               {sum && (
                 <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
                   <span className="status-pill">{sum.style_name}</span>
-                  <span className="status-pill" data-tone={sum.has_thai ? "ok" : undefined}>
-                    {locale === "th" ? `ไทย ${sum.thai_glyph_count}/86` : `TH ${sum.thai_glyph_count}/86`}
+                  <span className="status-pill" data-tone={sum.has_thai ? "ok" : "warn"}>
+                    <MIcon name={sum.has_thai ? "check_circle" : "schedule"} filled size={12} />
+                    <span>{locale === "th" ? `ไทย ${sum.thai_glyph_count}/86` : `TH ${sum.thai_glyph_count}/86`}</span>
                   </span>
-                  <span className="status-pill">
-                    {sum.is_cff ? "OTF/CFF" : "TTF"}
-                  </span>
-                  <span className="status-pill" data-tone={sum.has_gpos ? "ok" : "warn"}>
-                    {sum.has_gpos ? "GPOS" : "No GPOS"}
+                  <span className="status-pill">{sum.is_cff ? "OTF/CFF" : "TTF"}</span>
+                  <span className="status-pill" data-tone={sum.has_gpos ? "ok" : "danger"}>
+                    <MIcon name={sum.has_gpos ? "verified" : "warning"} filled size={12} />
+                    <span>{sum.has_gpos ? "GPOS" : "No GPOS"}</span>
                   </span>
                 </div>
               )}
@@ -213,37 +206,117 @@ export function Step1Sources({
             className="panel-subtle"
             style={{
               textAlign: "center",
-              paddingBlock: "18px",
+              paddingBlock: "14px",
               color: "var(--ink-secondary)",
               fontSize: "12.5px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "8px",
             }}
           >
-            {dict.hints.dropHint}
+            <MIcon name="upload_file" size={16} style={{ color: "var(--ink-muted)" }} />
+            <span>{dict.hints.dropHint}</span>
           </div>
         )}
 
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-          <button type="button" className="btn btn-sm" onClick={() => handleBrowse(slot)}>
-            <Upload size={13} aria-hidden="true" />
-            <span>{dict.actions.browseFile}</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setSysDialogSlot(slot)}
-          >
-            <FolderSearch size={13} aria-hidden="true" />
-            <span>{dict.actions.pickSystemFont}</span>
-          </button>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <button type="button" className="btn btn-sm" onClick={() => handleBrowse(slot)}>
+              <MIcon name="upload_file" size={15} />
+              <span>{dict.actions.browseFile}</span>
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => setSysDialogSlot(slot)}>
+              <MIcon name="text_fields" size={15} />
+              <span>{dict.actions.pickSystemFont}</span>
+            </button>
+          </div>
+          {src && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost-danger"
+              aria-label={dict.actions.clearSource}
+              onClick={() =>
+                onChange({
+                  ...project,
+                  sources: { ...project.sources, [slot]: null },
+                })
+              }
+            >
+              <MIcon name="delete" size={15} />
+              <span>{dict.actions.clearSource}</span>
+            </button>
+          )}
         </div>
+      </>
+    );
+  };
+
+  const renderFontSlot = (slot: SlotTarget, title: string) => {
+    const meta = slotIconMap[slot];
+    return (
+      <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <MIcon name={meta.icon} size={18} style={{ color: meta.color }} />
+          <span style={{ fontWeight: 600, fontSize: "13.5px" }}>{title}</span>
+        </div>
+        {renderFontSlotBody(slot)}
       </div>
     );
   };
 
+  const modeCards: Array<{
+    id: CreationMode;
+    icon: string;
+    accent: string;
+    title: string;
+    desc: string;
+    onSelect: () => void;
+  }> = [
+    {
+      id: "pixel",
+      icon: "grid_on",
+      accent: "var(--accent-pink)",
+      title: dict.actions.newPixel,
+      desc:
+        locale === "th"
+          ? "วาดบนตารางพิกเซล 8×12 ถึง 32×32 คมชัดสำหรับเกม Retro"
+          : "Draw crisp pixel-grid glyphs (8×12 to 32×32) for retro games.",
+      onSelect: () => void handleBlankMode("pixel"),
+    },
+    {
+      id: "vector",
+      icon: "polyline",
+      accent: "var(--accent-blue)",
+      title: dict.actions.newVector,
+      desc:
+        locale === "th"
+          ? "วาดเส้นโค้งหรือนำเข้า SVG คมชัดทุกขนาดและ MSDF"
+          : "Draw clean Bézier outlines or import SVGs for SDF/MSDF.",
+      onSelect: () => void handleBlankMode("vector"),
+    },
+    {
+      id: "hybrid",
+      icon: "layers",
+      accent: "var(--accent-emerald)",
+      title: locale === "th" ? "โหมดผสม (รวม / แก้ฟอนต์)" : "Hybrid Mode (Merge & Mod)",
+      desc:
+        locale === "th"
+          ? "รวมฟอนต์ Eng + ไทย แก้ไขรายตัว และสร้างสระ PUA อัตโนมัติ"
+          : "Combine Base + Thai fonts, customize glyphs, and build PUA/GPOS.",
+      onSelect: () => onChange({ ...project, creation_mode: "hybrid" }),
+    },
+  ];
+
+  const coveragePct =
+    coverage && coverage.total_slots > 0
+      ? Math.round((coverage.total_ready / coverage.total_slots) * 100)
+      : 0;
+
   return (
     <div className="workspace-container">
-      {/* Top Row: Project Metadata + Engine Preset + Start Blank Mode */}
-      <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+      {/* Top Row: Project Metadata + Engine Preset + Segmented Mode Cards */}
+      <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
         <div className="grid-3">
           <div className="field">
             <label className="field-label" htmlFor="proj-family">
@@ -286,50 +359,77 @@ export function Step1Sources({
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            <button type="button" className="btn btn-sm" onClick={() => handleBlankMode("pixel")}>
-              <Sparkles size={13} aria-hidden="true" />
-              <span>{dict.actions.newPixel}</span>
-            </button>
-            <button type="button" className="btn btn-sm" onClick={() => handleBlankMode("vector")}>
-              <Layers size={13} aria-hidden="true" />
-              <span>{dict.actions.newVector}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => onChange({ ...project, creation_mode: "hybrid" })}
-              aria-pressed={project.creation_mode === "hybrid"}
-            >
-              <span>{locale === "th" ? "โหมดผสม (แก้ไข/รวมฟอนต์)" : "Hybrid Mode"}</span>
-            </button>
-          </div>
-          <span className="status-pill tnum">
-            {locale === "th"
-              ? `โหมดปัจจุบัน: ${project.creation_mode.toUpperCase()} · UPM ${project.units_per_em}`
-              : `Mode: ${project.creation_mode.toUpperCase()} · UPM ${project.units_per_em}`}
-          </span>
+        <div className="mode-card-grid" role="group" aria-label={dict.labels.creationMode}>
+          {modeCards.map((mc) => {
+            const active = project.creation_mode === mc.id;
+            return (
+              <button
+                key={mc.id}
+                type="button"
+                className="mode-card"
+                aria-pressed={active}
+                onClick={mc.onSelect}
+              >
+                <div className="mode-card-head">
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                    <MIcon name={mc.icon} size={18} filled={active} style={{ color: mc.accent }} />
+                    <span>{mc.title}</span>
+                  </span>
+                  {active && (
+                    <span className="status-pill tnum" data-tone="info" style={{ fontSize: "11px" }}>
+                      UPM {project.units_per_em}
+                    </span>
+                  )}
+                </div>
+                <span className="mode-card-desc">{mc.desc}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Font Source Cards */}
+      {/* Primary Font Source Cards */}
       <div className="grid-2">
         {renderFontSlot("base_font", dict.labels.baseFont)}
         {renderFontSlot("thai_font", dict.labels.thaiFont)}
       </div>
-      {renderFontSlot("fallback_font", dict.labels.fallbackFont)}
+
+      {/* Compact Collapsible Fallback Symbols Font */}
+      <details className="sf-section" open={Boolean(project.sources.fallback_font)}>
+        <summary>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+            <MIcon name="extension" size={16} style={{ color: "var(--accent-amber)" }} />
+            <span>{dict.labels.fallbackFont}</span>
+            {project.sources.fallback_font && (
+              <span className="status-pill" data-tone="ok">
+                {project.sources.fallback_font.family_name}
+              </span>
+            )}
+          </span>
+        </summary>
+        <div className="sf-section-body">{renderFontSlotBody("fallback_font")}</div>
+      </details>
 
       {/* Coverage Health Strip */}
       {coverage && (
         <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-            <strong style={{ fontSize: "13.5px" }}>
-              {dict.labels.coverage} ({coverage.total_ready}/{coverage.total_slots})
-            </strong>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+              <MIcon name="checklist" size={18} style={{ color: "var(--accent-blue)" }} />
+              <strong style={{ fontSize: "13.5px" }}>
+                {dict.labels.coverage} ({coverage.total_ready}/{coverage.total_slots} · {coveragePct}%)
+              </strong>
+            </div>
             <button type="button" className="btn btn-blue btn-sm" onClick={() => onGoStep(1)}>
-              {locale === "th" ? "เปิดตารางช่องตัวอักษรเพื่อสร้าง/แก้ไข" : "Open Glyph Studio"}
+              <span>
+                {locale === "th" ? "เปิดตารางตัวอักษร (Step 2)" : "Open Glyph Studio (Step 2)"}
+              </span>
+              <MIcon name="arrow_forward" size={15} />
             </button>
+          </div>
+
+          <div className="progress-track" aria-hidden="true">
+            <div className="progress-fill" style={{ inlineSize: `${coveragePct}%` }} />
           </div>
 
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
@@ -337,16 +437,33 @@ export function Step1Sources({
               className="status-pill"
               data-tone={coverage.thai_consonants.covered === coverage.thai_consonants.total ? "ok" : "warn"}
             >
-              {dict.labels.thaiConsonants}: {coverage.thai_consonants.covered}/{coverage.thai_consonants.total}
+              <MIcon
+                name={coverage.thai_consonants.covered === coverage.thai_consonants.total ? "check_circle" : "schedule"}
+                filled
+                size={13}
+              />
+              <span>
+                {dict.labels.thaiConsonants}: {coverage.thai_consonants.covered}/{coverage.thai_consonants.total}
+              </span>
             </span>
             <span
               className="status-pill"
               data-tone={coverage.thai_vowels_tones.covered === coverage.thai_vowels_tones.total ? "ok" : "warn"}
             >
-              {dict.labels.thaiVowels}: {coverage.thai_vowels_tones.covered}/{coverage.thai_vowels_tones.total}
+              <MIcon
+                name={coverage.thai_vowels_tones.covered === coverage.thai_vowels_tones.total ? "check_circle" : "schedule"}
+                filled
+                size={13}
+              />
+              <span>
+                {dict.labels.thaiVowels}: {coverage.thai_vowels_tones.covered}/{coverage.thai_vowels_tones.total}
+              </span>
             </span>
-            <span className="status-pill">
-              {dict.labels.thaiPua}: {coverage.thai_pua.covered}/{coverage.thai_pua.total}
+            <span className="status-pill" data-tone="pink">
+              <MIcon name="extension" filled size={13} />
+              <span>
+                {dict.labels.thaiPua}: {coverage.thai_pua.covered}/{coverage.thai_pua.total}
+              </span>
             </span>
             <span
               className="status-pill"
@@ -357,23 +474,35 @@ export function Step1Sources({
                   : "warn"
               }
             >
-              {dict.labels.latin}: {coverage.latin_upper.covered + coverage.latin_lower.covered}/
-              {coverage.latin_upper.total + coverage.latin_lower.total}
+              <MIcon
+                name={
+                  coverage.latin_upper.covered + coverage.latin_lower.covered ===
+                  coverage.latin_upper.total + coverage.latin_lower.total
+                    ? "check_circle"
+                    : "schedule"
+                }
+                filled
+                size={13}
+              />
+              <span>
+                {dict.labels.latin}: {coverage.latin_upper.covered + coverage.latin_lower.covered}/
+                {coverage.latin_upper.total + coverage.latin_lower.total}
+              </span>
             </span>
             <span className="status-pill">
-              {dict.labels.symbols}: {coverage.digits.covered + coverage.symbols.covered}/
-              {coverage.digits.total + coverage.symbols.total}
+              <MIcon name="tag" size={13} />
+              <span>
+                {dict.labels.symbols}: {coverage.digits.covered + coverage.symbols.covered}/
+                {coverage.digits.total + coverage.symbols.total}
+              </span>
             </span>
             <span className="status-pill" data-tone={coverage.has_zero_width_space ? "ok" : "warn"}>
-              {dict.labels.zeroWidth}: {coverage.has_zero_width_space ? "OK" : "Auto-fill"}
+              <MIcon name={coverage.has_zero_width_space ? "check_circle" : "auto_fix_high"} filled size={13} />
+              <span>
+                {dict.labels.zeroWidth}: {coverage.has_zero_width_space ? "OK" : "Auto-fill"}
+              </span>
             </span>
           </div>
-
-          {!coverage.has_zero_width_space && (
-            <p style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
-              {dict.hints.zeroWidthMissing}
-            </p>
-          )}
         </div>
       )}
 

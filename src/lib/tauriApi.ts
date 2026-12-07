@@ -4,6 +4,9 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AtlasPreviewOutput,
   BatchExportSummary,
+  BridgeFileChangedEvent,
+  BridgeFormat,
+  BridgeWatchStatus,
   CoverageReport,
   CreationMode,
   EditableGlyph,
@@ -48,8 +51,15 @@ export const api = {
   getGlyphForEdit: (
     project: SaraForgeProject,
     codepoint: number,
-    ghostFontPath: string | null = null
-  ) => invoke<GlyphEditPayload>("get_glyph_for_edit", { project, codepoint, ghostFontPath }),
+    ghostFontPath: string | null = null,
+    ghostFaceIndex: number | null = 0
+  ) =>
+    invoke<GlyphEditPayload>("get_glyph_for_edit", {
+      project,
+      codepoint,
+      ghostFontPath,
+      ghostFaceIndex,
+    }),
 
   saveGlyphEdit: (
     project: SaraForgeProject,
@@ -190,6 +200,87 @@ export const api = {
   openFolderInExplorer: (path: string) =>
     invoke<void>("open_folder_in_explorer", { path }),
 
+  readImageDataUrl: (path: string) =>
+    invoke<string>("read_image_data_url_cmd", { path }),
+
+  exportAndOpenBridgeGlyph: (
+    project: SaraForgeProject,
+    codepoint: number,
+    format: BridgeFormat,
+    customExe: string | null = null,
+    outDir: string | null = null,
+    ghost?: {
+      ghostFontPath?: string | null;
+      ghostFaceIndex?: number | null;
+      showGhost?: boolean;
+      ghostScale?: number;
+      ghostOffsetX?: number;
+      ghostOffsetY?: number;
+    }
+  ) =>
+    invoke<BridgeWatchStatus>("export_and_open_bridge_glyph_cmd", {
+      project,
+      codepoint,
+      format,
+      customExe,
+      outDir,
+      ghostFontPath: ghost?.ghostFontPath ?? null,
+      ghostFaceIndex: ghost?.ghostFaceIndex ?? 0,
+      showGhost: ghost?.showGhost ?? true,
+      ghostScale: ghost?.ghostScale ?? 1.0,
+      ghostOffsetX: ghost?.ghostOffsetX ?? 0.0,
+      ghostOffsetY: ghost?.ghostOffsetY ?? 0.0,
+    }),
+
+  exportAndWatchBridgeFolder: (
+    project: SaraForgeProject,
+    dirPath: string,
+    format: BridgeFormat,
+    codepoints: number[] = [],
+    ghost?: {
+      ghostFontPath?: string | null;
+      ghostFaceIndex?: number | null;
+      showGhost?: boolean;
+      ghostScale?: number;
+      ghostOffsetX?: number;
+      ghostOffsetY?: number;
+    }
+  ) =>
+    invoke<BridgeWatchStatus>("export_and_watch_bridge_folder_cmd", {
+      project,
+      dirPath,
+      format,
+      codepoints,
+      ghostFontPath: ghost?.ghostFontPath ?? null,
+      ghostFaceIndex: ghost?.ghostFaceIndex ?? 0,
+      showGhost: ghost?.showGhost ?? true,
+      ghostScale: ghost?.ghostScale ?? 1.0,
+      ghostOffsetX: ghost?.ghostOffsetX ?? 0.0,
+      ghostOffsetY: ghost?.ghostOffsetY ?? 0.0,
+    }),
+
+  reloadBridgeFile: (
+    project: SaraForgeProject,
+    codepoint: number,
+    filePath: string,
+    format: BridgeFormat
+  ) =>
+    invoke<EditableGlyph>("reload_bridge_file_cmd", {
+      project,
+      codepoint,
+      filePath,
+      format,
+    }),
+
+  stopBridgeWatch: () => invoke<void>("stop_bridge_watch_cmd"),
+
+  getBridgeStatus: () => invoke<BridgeWatchStatus>("get_bridge_status_cmd"),
+
+  onBridgeFileChanged: (
+    cb: (payload: BridgeFileChangedEvent) => void
+  ): Promise<UnlistenFn> =>
+    listen<BridgeFileChangedEvent>("bridge-file-changed", (e) => cb(e.payload)),
+
   onExportProgress: (
     cb: (payload: { label: string; done: number; total: number }) => void
   ): Promise<UnlistenFn> =>
@@ -260,6 +351,14 @@ export async function pickExportDirectory(): Promise<string | null> {
   const res = await open({
     directory: true,
     multiple: false,
+  });
+  return typeof res === "string" ? res : null;
+}
+
+export async function pickExecutableFile(): Promise<string | null> {
+  const res = await open({
+    multiple: false,
+    filters: [{ name: "Executable / App", extensions: ["exe", "bat", "cmd", "lnk"] }],
   });
   return typeof res === "string" ? res : null;
 }

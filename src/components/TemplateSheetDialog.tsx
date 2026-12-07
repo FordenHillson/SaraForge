@@ -3,6 +3,7 @@ import { attachLightDismissFallback } from "../lib/modernDom";
 import { api, pickImageFile, pickSaveFile } from "../lib/tauriApi";
 import type { SaraForgeProject, TemplateSheetGroup } from "../types/project";
 import type { Locale } from "../i18n/useI18n";
+import { MIcon } from "./MIcon";
 
 interface TemplateSheetDialogProps {
   open: boolean;
@@ -155,11 +156,13 @@ export function TemplateSheetDialog({
           </label>
 
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            <button type="button" className="btn" disabled={busy} onClick={() => handleExport("png")}>
-              {locale === "th" ? "ดาวน์โหลดเทมเพลต .PNG" : "Export .PNG Sheet"}
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => handleExport("png")}>
+              <MIcon name="download" size={15} />
+              <span>{locale === "th" ? "ดาวน์โหลดเทมเพลต .PNG" : "Export .PNG Sheet"}</span>
             </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => handleExport("svg")}>
-              {locale === "th" ? "ดาวน์โหลดเทมเพลต .SVG" : "Export .SVG Sheet"}
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => handleExport("svg")}>
+              <MIcon name="download" size={15} />
+              <span>{locale === "th" ? "ดาวน์โหลดเทมเพลต .SVG" : "Export .SVG Sheet"}</span>
             </button>
           </div>
         </div>
@@ -201,9 +204,12 @@ export function TemplateSheetDialog({
           </div>
 
           <button type="button" className="btn btn-blue" disabled={busy} onClick={handleImportPng}>
-            {locale === "th"
-              ? "นำเข้าภาพที่วาดเสร็จแล้ว & ตัดลงทุกช่องอัตโนมัติ"
-              : "Import Drawn Sheet & Auto-Slice Into Slots"}
+            <MIcon name="upload_file" size={16} />
+            <span>
+              {locale === "th"
+                ? "นำเข้าภาพที่วาดเสร็จแล้ว & ตัดลงทุกช่องอัตโนมัติ"
+                : "Import Drawn Sheet & Auto-Slice Into Slots"}
+            </span>
           </button>
         </div>
       </div>

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../lib/tauriApi";
 import type { PreviewRenderMode, PreviewRenderResult, SaraForgeProject } from "../types/project";
 import type { Locale } from "../i18n/useI18n";
+import { MIcon } from "./MIcon";
 
 interface PreviewPaneProps {
   project: SaraForgeProject;
@@ -12,7 +13,15 @@ interface PreviewPaneProps {
   showGuides: boolean;
   locale: Locale;
   title?: string;
+  accentTone?: "info" | "danger" | "pink";
+  iconName?: string;
 }
+
+const ACCENT_COLOR_MAP: Record<"info" | "danger" | "pink", string> = {
+  info: "var(--accent-blue)",
+  danger: "var(--accent-red)",
+  pink: "var(--accent-pink)",
+};
 
 export function PreviewPane({
   project,
@@ -23,6 +32,8 @@ export function PreviewPane({
   showGuides,
   locale,
   title,
+  accentTone,
+  iconName,
 }: PreviewPaneProps) {
   const [res, setRes] = useState<PreviewRenderResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -55,42 +66,68 @@ export function PreviewPane({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
       {title && (
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span className="field-label">{title}</span>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+          <span
+            className="field-label"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              color: accentTone ? ACCENT_COLOR_MAP[accentTone] : "var(--ink-secondary)",
+            }}
+          >
+            {iconName && <MIcon name={iconName} size={15} />}
+            <span>{title}</span>
+          </span>
           {res && (
-            <span className="status-pill" data-tone={res.is_clipped ? "warn" : "ok"}>
-              {res.is_clipped
-                ? locale === "th"
-                  ? "สระเกินกรอบ"
-                  : "Clipped"
-                : locale === "th"
-                ? "อยู่ในกรอบ"
-                : "Safe"}
+            <span className="status-pill" data-tone={res.is_clipped ? "danger" : "ok"}>
+              <MIcon name={res.is_clipped ? "warning" : "check_circle"} filled size={13} />
+              <span>
+                {res.is_clipped
+                  ? locale === "th"
+                    ? "สระเกินกรอบ"
+                    : "Clipped"
+                  : locale === "th"
+                  ? "อยู่ในกรอบ"
+                  : "Safe"}
+              </span>
             </span>
           )}
         </div>
       )}
 
-      <div className="preview-stage" data-backdrop={backdrop}>
-        {error && (
-          <p style={{ color: "var(--accent-red)", fontSize: "12px" }}>{error}</p>
-        )}
+      <div
+        className="preview-stage"
+        data-backdrop={backdrop}
+        style={
+          accentTone
+            ? {
+                boxShadow: `0 0 0 1px color-mix(in srgb, ${ACCENT_COLOR_MAP[accentTone]} 32%, var(--ring-color))`,
+              }
+            : undefined
+        }
+      >
+        {error && <p style={{ color: "var(--accent-red)", fontSize: "12px" }}>{error}</p>}
         {res && (
-          <div style={{ position: "relative", display: "inline-block" }}>
+          <div style={{ position: "relative", display: "inline-block", maxInlineSize: "100%" }}>
             <img
               src={`data:image/png;base64,${res.image_base64}`}
               width={res.width}
               height={res.height}
               alt={title || "Font render preview"}
-              style={{ display: "block", imageRendering: project.creation_mode === "pixel" ? "pixelated" : "auto" }}
+              style={{
+                display: "block",
+                maxInlineSize: "100%",
+                blockSize: "auto",
+                imageRendering: project.creation_mode === "pixel" ? "pixelated" : "auto",
+              }}
             />
             {showGuides && (
               <svg
-                width={res.width}
-                height={res.height}
                 viewBox={`0 0 ${res.width} ${res.height}`}
+                preserveAspectRatio="none"
                 aria-hidden="true"
-                style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }}
               >
                 <line
                   x1={0}

@@ -260,6 +260,7 @@ export interface CoverageReport {
 export interface GlyphEditPayload {
   glyph: EditableGlyph;
   ghost_glyph: EditableGlyph | null;
+  anchor_preview_glyphs?: Record<number, EditableGlyph>;
 }
 
 export interface TraceOptions {
@@ -331,4 +332,20 @@ export interface BatchExportSummary {
   glyph_count: number;
   visible_glyph_count?: number;
   files: ExportedFileEntry[];
+}
+
+export type BridgeFormat = "svg" | "png512" | "png_pixel";
+
+export interface BridgeWatchStatus {
+  active: boolean;
+  kind: string;
+  format: BridgeFormat;
+  path: string;
+  codepoint: number | null;
+}
+
+export interface BridgeFileChangedEvent {
+  codepoint: number;
+  path: string;
+  format: BridgeFormat;
 }

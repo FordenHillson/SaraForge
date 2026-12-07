@@ -4,11 +4,27 @@
     --font-thai: "IBM Plex Sans Thai", "Geist Sans", system-ui, sans-serif;
     --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
 
-    /* LongCipher Workflow Accents (functional only) */
-    --accent-blue: #0a72ef;
-    --accent-blue-hover: #0060d4;
-    --accent-red: #ff5b4f;
-    --accent-pink: #de1d8d;
+    /* Semantic Workflow Accents (Light & Dark accessible pairs) */
+    --accent-blue-light: #0a72ef;
+    --accent-blue-dark: #3b82f6;
+    --accent-blue-hover-light: #005ed1;
+    --accent-blue-hover-dark: #60a5fa;
+
+    --accent-emerald-light: #059669;
+    --accent-emerald-dark: #34d399;
+    --accent-amber-light: #d97706;
+    --accent-amber-dark: #fbbf24;
+    --accent-pink-light: #de1d8d;
+    --accent-pink-dark: #f472b6;
+    --accent-red-light: #dc2626;
+    --accent-red-dark: #ff5b4f;
+
+    --accent-blue: var(--accent-blue-light);
+    --accent-blue-hover: var(--accent-blue-hover-light);
+    --accent-emerald: var(--accent-emerald-light);
+    --accent-amber: var(--accent-amber-light);
+    --accent-pink: var(--accent-pink-light);
+    --accent-red: var(--accent-red-light);
 
     /* Literal light / dark pairs */
     --bg-canvas-light: #ffffff;
@@ -54,6 +70,12 @@
       --ink-muted: var(--ink-muted-dark);
       --ring-color: var(--ring-dark);
       --ring-strong: var(--ring-strong-dark);
+      --accent-blue: var(--accent-blue-dark);
+      --accent-blue-hover: var(--accent-blue-hover-dark);
+      --accent-emerald: var(--accent-emerald-dark);
+      --accent-amber: var(--accent-amber-dark);
+      --accent-pink: var(--accent-pink-dark);
+      --accent-red: var(--accent-red-dark);
     }
 
     @supports (color: light-dark(white, black)) {
@@ -66,7 +88,20 @@
       --ink-muted: light-dark(var(--ink-muted-light), var(--ink-muted-dark));
       --ring-color: light-dark(var(--ring-light), var(--ring-dark));
       --ring-strong: light-dark(var(--ring-strong-light), var(--ring-strong-dark));
+      --accent-blue: light-dark(var(--accent-blue-light), var(--accent-blue-dark));
+      --accent-blue-hover: light-dark(var(--accent-blue-hover-light), var(--accent-blue-hover-dark));
+      --accent-emerald: light-dark(var(--accent-emerald-light), var(--accent-emerald-dark));
+      --accent-amber: light-dark(var(--accent-amber-light), var(--accent-amber-dark));
+      --accent-pink: light-dark(var(--accent-pink-light), var(--accent-pink-dark));
+      --accent-red: light-dark(var(--accent-red-light), var(--accent-red-dark));
     }
+
+    /* Soft semantic surface tints */
+    --tint-blue: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+    --tint-emerald: color-mix(in srgb, var(--accent-emerald) 11%, transparent);
+    --tint-amber: color-mix(in srgb, var(--accent-amber) 12%, transparent);
+    --tint-pink: color-mix(in srgb, var(--accent-pink) 11%, transparent);
+    --tint-red: color-mix(in srgb, var(--accent-red) 11%, transparent);
 
     --shadow-border: 0 0 0 1px var(--ring-color);
     --shadow-border-strong: 0 0 0 1px var(--ring-strong);

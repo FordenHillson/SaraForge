@@ -1,5 +1,6 @@
 pub mod atlas;
 pub mod batch;
+pub mod bridge;
 pub mod coverage;
 pub mod error;
 pub mod font_io;

@@ -16,7 +16,10 @@ import "./styles/base.css";
 import "./styles/components.css";
 import "./styles/workspace.css";
 
+import { installDevTauriMock } from "./lib/devTauriMock";
 import { App } from "./App";
+
+installDevTauriMock();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -7,9 +7,14 @@ use std::path::Path;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
 
+use crate::bridge_watch::{
+    launch_external_file, start_folder_watch, start_single_watch, BridgeWatchStatus,
+    BridgeWatcherController,
+};
 use saraforge_core::atlas::bitmap::{preview_bmfont_atlas, AtlasPreviewOutput};
 use saraforge_core::atlas::sdf::preview_sdf_atlas;
 use saraforge_core::batch::{run_batch_export, BatchExportSummary};
+use saraforge_core::bridge::{export_bridge_file, import_bridge_file, BridgeFormat, BridgeGhostSpec};
 use saraforge_core::coverage::{compute_coverage_report, CoverageReport};
 use saraforge_core::font_io::{
     collect_supported_codepoints_from_bytes, enumerate_system_fonts, extract_glyph_from_bytes,
@@ -48,6 +53,7 @@ pub struct AppState {
     pub system_fonts: Mutex<Option<Vec<SystemFontItem>>>,
     pub font_bytes_cache: Mutex<HashMap<String, Vec<u8>>>,
     pub compiled_cache: Mutex<Option<CachedCompile>>,
+    pub bridge_watcher: Mutex<Option<BridgeWatcherController>>,
 }
 
 impl AppState {
@@ -125,6 +131,7 @@ pub struct ExportProgressEvent {
 pub struct GlyphEditPayload {
     pub glyph: EditableGlyph,
     pub ghost_glyph: Option<EditableGlyph>,
+    pub anchor_preview_glyphs: HashMap<u32, EditableGlyph>,
 }
 
 #[tauri::command]
@@ -207,34 +214,87 @@ fn collect_source_cps(
     collect_supported_codepoints_from_bytes(&bytes, s.face_index).map_err(|e| e.to_string())
 }
 
+fn extract_ghost_glyph(
+    state: &AppState,
+    project: &SaraForgeProject,
+    ghost_font_path: Option<&str>,
+    ghost_face_index: u32,
+    codepoint: u32,
+) -> Option<EditableGlyph> {
+    let gpath = ghost_font_path?.trim();
+    if gpath.is_empty() {
+        return None;
+    }
+    let gbytes = state.get_or_read_font(gpath).ok()?;
+    let target_cp = PUA_SPECS
+        .iter()
+        .find(|s| project.thai_fix.pua_base + s.offset == codepoint)
+        .map(|s| s.source_cp)
+        .unwrap_or(codepoint);
+    extract_glyph_from_bytes(
+        &gbytes,
+        ghost_face_index,
+        target_cp,
+        project.units_per_em,
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+    )
+    .ok()
+    .flatten()
+}
+
 #[tauri::command]
 pub fn get_glyph_for_edit(
     project: SaraForgeProject,
     codepoint: u32,
     ghost_font_path: Option<String>,
+    ghost_face_index: Option<u32>,
     state: State<'_, AppState>,
 ) -> Result<GlyphEditPayload, String> {
     let glyph = resolve_editable_glyph(&project, codepoint, &state)?;
+    let face_idx = ghost_face_index.unwrap_or(0);
+    let ghost_glyph = extract_ghost_glyph(
+        &state,
+        &project,
+        ghost_font_path.as_deref(),
+        face_idx,
+        codepoint,
+    );
 
-    let ghost_glyph = if let Some(ref gpath) = ghost_font_path {
-        if !gpath.is_empty() {
-            let gbytes = state.get_or_read_font(gpath)?;
-            let target_cp = PUA_SPECS
-                .iter()
-                .find(|s| project.thai_fix.pua_base + s.offset == codepoint)
-                .map(|s| s.source_cp)
-                .unwrap_or(codepoint);
-            extract_glyph_from_bytes(&gbytes, 0, target_cp, project.units_per_em, 1.0, 0.0, 0.0, 1.0)
-                .ok()
-                .flatten()
-        } else {
-            None
+    let mut anchor_preview_glyphs = HashMap::new();
+    let sample_cps = [0x0E34u32, 0x0E35, 0x0E49, 0x0E38, 0x0E39, 0x0E01, 0x0E1B, 0x0E0E];
+    for scp in sample_cps {
+        if let Ok(mut proj_g) = resolve_editable_glyph(&project, scp, &state) {
+            if proj_g.contours.is_empty() {
+                if let Some(ref bm) = proj_g.pixel_bitmap {
+                    if !bm.is_empty() {
+                        let (contours, _, _) =
+                            pixel_bitmap_to_contours(bm, &project.pixel_grid, project.units_per_em);
+                        proj_g.contours = contours;
+                    }
+                }
+            }
+            if !proj_g.contours.is_empty() {
+                anchor_preview_glyphs.insert(scp, proj_g);
+                continue;
+            }
         }
-    } else {
-        None
-    };
+        if let Some(gg) =
+            extract_ghost_glyph(&state, &project, ghost_font_path.as_deref(), face_idx, scp)
+        {
+            if !gg.contours.is_empty() {
+                anchor_preview_glyphs.insert(scp, gg);
+            }
+        }
+    }
 
-    Ok(GlyphEditPayload { glyph, ghost_glyph })
+    Ok(GlyphEditPayload {
+        glyph,
+        ghost_glyph,
+        anchor_preview_glyphs,
+    })
 }
 
 fn resolve_editable_glyph(
@@ -798,4 +858,201 @@ pub fn open_folder_in_explorer(path: String) -> Result<(), String> {
             .map_err(|e| format!("Failed to open folder: {e}"))?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn read_image_data_url_cmd(path: String) -> Result<String, String> {
+    let bytes = std::fs::read(&path).map_err(|e| format!("Failed to read image: {e}"))?;
+    let ext = Path::new(&path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => "image/png",
+    };
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(format!("data:{mime};base64,{b64}"))
+}
+
+fn sanitize_bridge_stem(name: &str) -> String {
+    let s: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if s.is_empty() {
+        "SaraForge".into()
+    } else {
+        s
+    }
+}
+
+#[tauri::command]
+pub fn export_and_open_bridge_glyph_cmd(
+    app: AppHandle,
+    project: SaraForgeProject,
+    codepoint: u32,
+    format: BridgeFormat,
+    custom_exe: Option<String>,
+    out_dir: Option<String>,
+    ghost_font_path: Option<String>,
+    ghost_face_index: Option<u32>,
+    show_ghost: Option<bool>,
+    ghost_scale: Option<f64>,
+    ghost_offset_x: Option<f64>,
+    ghost_offset_y: Option<f64>,
+    state: State<'_, AppState>,
+) -> Result<BridgeWatchStatus, String> {
+    let glyph = resolve_editable_glyph(&project, codepoint, &state)?;
+    let bridge_dir = match out_dir.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        Some(d) => std::path::PathBuf::from(d),
+        None => std::env::temp_dir()
+            .join("saraforge_bridge")
+            .join(sanitize_bridge_stem(&project.family_name)),
+    };
+
+    let ghost_spec = BridgeGhostSpec {
+        glyph: if show_ghost.unwrap_or(true) {
+            extract_ghost_glyph(
+                &state,
+                &project,
+                ghost_font_path.as_deref(),
+                ghost_face_index.unwrap_or(0),
+                codepoint,
+            )
+        } else {
+            None
+        },
+        show: show_ghost.unwrap_or(true),
+        scale: ghost_scale.unwrap_or(1.0),
+        offset_x: ghost_offset_x.unwrap_or(0.0),
+        offset_y: ghost_offset_y.unwrap_or(0.0),
+    };
+
+    let file_path = export_bridge_file(&bridge_dir, &glyph, &project, format, Some(&ghost_spec))
+        .map_err(|e| e.to_string())?;
+
+    {
+        let mut guard = state.bridge_watcher.lock().map_err(|e| e.to_string())?;
+        if let Some(prev) = guard.take() {
+            prev.stop();
+        }
+        let ctrl = start_single_watch(app, file_path.clone(), codepoint, format);
+        *guard = Some(ctrl);
+    }
+
+    launch_external_file(&file_path, custom_exe.as_deref())?;
+
+    let guard = state.bridge_watcher.lock().map_err(|e| e.to_string())?;
+    Ok(guard
+        .as_ref()
+        .map(|c| c.status.clone())
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn export_and_watch_bridge_folder_cmd(
+    app: AppHandle,
+    project: SaraForgeProject,
+    dir_path: String,
+    format: BridgeFormat,
+    codepoints: Vec<u32>,
+    ghost_font_path: Option<String>,
+    ghost_face_index: Option<u32>,
+    show_ghost: Option<bool>,
+    ghost_scale: Option<f64>,
+    ghost_offset_x: Option<f64>,
+    ghost_offset_y: Option<f64>,
+    state: State<'_, AppState>,
+) -> Result<BridgeWatchStatus, String> {
+    let dir = Path::new(&dir_path);
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+
+    let mut target_cps = codepoints;
+    if target_cps.is_empty() {
+        for &cp in project.glyph_overrides.keys() {
+            target_cps.push(cp);
+        }
+        if target_cps.is_empty() {
+            target_cps.push(0x0E01);
+        }
+    }
+
+    let show_g = show_ghost.unwrap_or(true);
+    let g_idx = ghost_face_index.unwrap_or(0);
+    let g_scale = ghost_scale.unwrap_or(1.0);
+    let g_ox = ghost_offset_x.unwrap_or(0.0);
+    let g_oy = ghost_offset_y.unwrap_or(0.0);
+
+    for cp in target_cps {
+        let g = resolve_editable_glyph(&project, cp, &state)?;
+        let ghost_spec = BridgeGhostSpec {
+            glyph: if show_g {
+                extract_ghost_glyph(&state, &project, ghost_font_path.as_deref(), g_idx, cp)
+            } else {
+                None
+            },
+            show: show_g,
+            scale: g_scale,
+            offset_x: g_ox,
+            offset_y: g_oy,
+        };
+        export_bridge_file(dir, &g, &project, format, Some(&ghost_spec)).map_err(|e| e.to_string())?;
+    }
+
+    {
+        let mut guard = state.bridge_watcher.lock().map_err(|e| e.to_string())?;
+        if let Some(prev) = guard.take() {
+            prev.stop();
+        }
+        let ctrl = start_folder_watch(app, dir.to_path_buf(), format);
+        *guard = Some(ctrl);
+    }
+
+    let _ = open_folder_in_explorer(dir_path);
+
+    let guard = state.bridge_watcher.lock().map_err(|e| e.to_string())?;
+    Ok(guard
+        .as_ref()
+        .map(|c| c.status.clone())
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn reload_bridge_file_cmd(
+    project: SaraForgeProject,
+    codepoint: u32,
+    file_path: String,
+    format: BridgeFormat,
+) -> Result<EditableGlyph, String> {
+    import_bridge_file(codepoint, Path::new(&file_path), &project, format).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn stop_bridge_watch_cmd(state: State<'_, AppState>) -> Result<(), String> {
+    let mut guard = state.bridge_watcher.lock().map_err(|e| e.to_string())?;
+    if let Some(prev) = guard.take() {
+        prev.stop();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_bridge_status_cmd(state: State<'_, AppState>) -> Result<BridgeWatchStatus, String> {
+    let guard = state.bridge_watcher.lock().map_err(|e| e.to_string())?;
+    Ok(guard
+        .as_ref()
+        .map(|c| c.status.clone())
+        .unwrap_or_default())
 }

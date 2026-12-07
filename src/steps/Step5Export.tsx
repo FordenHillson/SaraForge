@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowLeft, Download, Eye, FolderOpen, Plus, Trash2 } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { api, pickExportDirectory } from "../lib/tauriApi";
 import type { Dict, Locale } from "../i18n/useI18n";
 import type {
@@ -13,6 +12,7 @@ import type {
   ExportTarget,
   SaraForgeProject,
 } from "../types/project";
+import { MIcon } from "../components/MIcon";
 
 interface Step5ExportProps {
   project: SaraForgeProject;
@@ -26,20 +26,24 @@ interface Step5ExportProps {
 
 const LAST_OUT_DIR_KEY = "saraforge_last_out_dir";
 
-function formatKindLabel(fmt: ExportFormatKind): string {
+function formatMeta(fmt: ExportFormatKind): {
+  label: string;
+  icon: string;
+  tone: "info" | "ok" | "pink" | "warn";
+} {
   switch (fmt) {
     case "ttf":
-      return "TTF";
+      return { label: "TTF", icon: "text_fields", tone: "info" };
     case "otf":
-      return "OTF";
+      return { label: "OTF", icon: "text_fields", tone: "info" };
     case "bm_font":
-      return "BMFont";
+      return { label: "BMFont", icon: "grid_view", tone: "ok" };
     case "sdf_atlas":
-      return "SDF";
+      return { label: "SDF", icon: "blur_on", tone: "pink" };
     case "msdf_atlas":
-      return "MSDF";
+      return { label: "MSDF", icon: "blur_on", tone: "pink" };
     case "pua_table_pack":
-      return "PUA Pack";
+      return { label: "PUA Pack", icon: "code", tone: "warn" };
   }
 }
 
@@ -52,6 +56,7 @@ export function Step5Export({
   onNotify,
   onGoStep,
 }: Step5ExportProps) {
+  const addPopoverId = useId();
   const [outDir, setOutDirState] = useState(() => {
     try {
       return window.localStorage.getItem(LAST_OUT_DIR_KEY) || "";
@@ -136,15 +141,21 @@ export function Step5Export({
         extrude: 1,
       },
     };
+    const meta = formatMeta(format);
     const next: ExportTarget = {
       ...base,
       id,
-      label: `${format.toUpperCase()} (${base.font_size}px)`,
+      label:
+        format === "ttf" || format === "otf" || format === "pua_table_pack"
+          ? meta.label
+          : `${meta.label} (${base.font_size}px)`,
       enabled: true,
       format,
     };
     onChange({ ...project, export_targets: [...project.export_targets, next] });
     setSelectedId(id);
+    const popEl = document.getElementById(addPopoverId) as HTMLElement & { hidePopover?: () => void };
+    popEl?.hidePopover?.();
   };
 
   const handlePreviewAtlas = async () => {
@@ -196,84 +207,129 @@ export function Step5Export({
       selectedTarget.format === "sdf_atlas" ||
       selectedTarget.format === "msdf_atlas");
 
+  const addFormatOptions: Array<{ fmt: ExportFormatKind; label: string; icon: string }> = [
+    { fmt: "ttf", label: locale === "th" ? "ฟอนต์ TrueType (.ttf)" : "TrueType Font (.ttf)", icon: "text_fields" },
+    { fmt: "otf", label: locale === "th" ? "ฟอนต์ OpenType (.otf)" : "OpenType Font (.otf)", icon: "text_fields" },
+    { fmt: "bm_font", label: locale === "th" ? "BMFont Atlas (.fnt + PNG)" : "BMFont Atlas (.fnt + PNG)", icon: "grid_view" },
+    { fmt: "sdf_atlas", label: locale === "th" ? "SDF Atlas (.png + TMP)" : "SDF Atlas (.png + TMP)", icon: "blur_on" },
+    { fmt: "msdf_atlas", label: locale === "th" ? "MSDF Atlas (.png + TMP)" : "MSDF Atlas (.png + TMP)", icon: "blur_on" },
+    { fmt: "pua_table_pack", label: locale === "th" ? "ตาราง PUA (.json/.csv/C#/JS)" : "PUA Mapping Pack", icon: "code" },
+  ];
+
   return (
     <div className="workspace-container">
       <div className="split-metrics">
         {/* Left: Target Checklist */}
         <section className="panel" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-            <strong style={{ fontSize: "13.5px" }}>
-              {locale === "th" ? "เป้าหมายการส่งออก (Batch)" : "Export Targets"}
-            </strong>
-            <div style={{ display: "flex", gap: "4px" }}>
-              <button type="button" className="btn btn-sm" onClick={() => addNewTarget("bm_font")}>
-                <Plus size={12} aria-hidden="true" /> BMFont
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+              <MIcon name="output" size={18} style={{ color: "var(--accent-blue)" }} />
+              <strong style={{ fontSize: "13.5px" }}>
+                {locale === "th" ? "เป้าหมายการส่งออก (Batch)" : "Export Targets"}
+              </strong>
+            </span>
+
+            <div>
+              <button
+                type="button"
+                className="btn btn-sm btn-tinted add-target-trigger"
+                popoverTarget={addPopoverId}
+              >
+                <MIcon name="add" size={15} />
+                <span>{dict.actions.addTarget}</span>
               </button>
-              <button type="button" className="btn btn-sm" onClick={() => addNewTarget("msdf_atlas")}>
-                <Plus size={12} aria-hidden="true" /> MSDF
-              </button>
+              <div
+                id={addPopoverId}
+                className="sf-popover-menu"
+                {...({ popover: "auto" } as Record<string, string>)}
+              >
+                {addFormatOptions.map((opt) => (
+                  <button
+                    key={opt.fmt}
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ justifyContent: "flex-start", boxShadow: "none" }}
+                    onClick={() => addNewTarget(opt.fmt)}
+                  >
+                    <MIcon name={opt.icon} size={15} />
+                    <span>{opt.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-            {project.export_targets.map((t) => (
-              <div
-                key={t.id}
-                className="panel-subtle"
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "8px",
-                  cursor: "pointer",
-                  boxShadow:
-                    selectedTarget?.id === t.id ? "0 0 0 2px var(--accent-blue)" : "var(--shadow-border)",
-                }}
-                onClick={() => setSelectedId(t.id)}
-              >
-                <label className="check-row" style={{ flex: 1 }} onClick={(e) => e.stopPropagation()}>
-                  <input
-                    type="checkbox"
-                    checked={t.enabled}
-                    onChange={(e) => updateTarget(t.id, { enabled: e.target.checked })}
-                  />
-                  <span style={{ fontWeight: 500 }}>{t.label}</span>
-                </label>
+            {project.export_targets.map((t) => {
+              const meta = formatMeta(t.format);
+              const isSelected = selectedTarget?.id === t.id;
+              return (
+                <div
+                  key={t.id}
+                  className="panel-subtle"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    cursor: "pointer",
+                    backgroundColor: isSelected ? "var(--tint-blue)" : undefined,
+                    boxShadow: isSelected ? "0 0 0 1.5px var(--accent-blue)" : "var(--shadow-border)",
+                  }}
+                  onClick={() => setSelectedId(t.id)}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flex: 1, minInlineSize: 0 }}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Enable ${t.label}`}
+                      checked={t.enabled}
+                      style={{ inlineSize: "15px", blockSize: "15px", margin: 0, cursor: "pointer" }}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => updateTarget(t.id, { enabled: e.target.checked })}
+                    />
+                    <span
+                      style={{
+                        fontWeight: 500,
+                        fontSize: "13px",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {t.label}
+                    </span>
+                  </div>
 
-                <span className="status-pill tnum">{formatKindLabel(t.format)}</span>
-                {project.export_targets.length > 1 && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-icon"
-                    aria-label="Remove target"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onChange({
-                        ...project,
-                        export_targets: project.export_targets.filter((x) => x.id !== t.id),
-                      });
-                    }}
-                  >
-                    <Trash2 size={13} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            ))}
+                  <span className="status-pill tnum" data-tone={meta.tone}>
+                    <MIcon name={meta.icon} size={13} />
+                    <span>{meta.label}</span>
+                  </span>
+                  {project.export_targets.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-icon btn-ghost-danger"
+                      aria-label="Remove target"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onChange({
+                          ...project,
+                          export_targets: project.export_targets.filter((x) => x.id !== t.id),
+                        });
+                      }}
+                    >
+                      <MIcon name="delete" size={15} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           {/* Pre-Export Readiness Check */}
           {noVisibleGlyphs ? (
-            <div
-              className="panel-subtle"
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: "8px",
-                boxShadow: "0 0 0 1px var(--accent-red)",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--accent-red)", fontWeight: 600, fontSize: "12.5px" }}>
-                <AlertTriangle size={14} aria-hidden="true" />
+            <div className="alert-banner" data-tone="danger">
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--accent-red)", fontWeight: 600 }}>
+                <MIcon name="warning" filled size={16} />
                 <span>
                   {locale === "th"
                     ? "ยังไม่มีตัวอักษรในโปรเจกต์ (0 ตัว)"
@@ -285,30 +341,29 @@ export function Step5Export({
                   ? "กรุณานำเข้าหรือวาดตัวอักษรอย่างน้อย 1 ตัวก่อนส่งออก"
                   : "Import or draw at least 1 character before exporting."}
               </p>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => onGoStep(1)}
-              >
-                <ArrowLeft size={13} aria-hidden="true" />
+              <button type="button" className="btn btn-sm" onClick={() => onGoStep(1)}>
+                <MIcon name="arrow_back" size={15} />
                 <span>{locale === "th" ? "ไป Step 2 เพื่อสร้างตัวอักษร" : "Go to Step 2"}</span>
               </button>
             </div>
           ) : (
             coverage && (
-              <div className="panel-subtle" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
-                <span className="status-pill tnum" data-tone="ok">
-                  {locale === "th"
-                    ? `พร้อมส่งออก: ${readySlots.length} ตัวอักษร${
-                        readySlots.length <= 12
-                          ? ` (${readySlots.map((s) => s.display_char).join(" ")})`
-                          : ""
-                      }`
-                    : `Ready: ${readySlots.length} glyph${readySlots.length === 1 ? "" : "s"}${
-                        readySlots.length <= 12
-                          ? ` (${readySlots.map((s) => s.display_char).join(" ")})`
-                          : ""
-                      }`}
+              <div className="alert-banner" data-tone="ok" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--accent-emerald)", fontWeight: 600 }}>
+                  <MIcon name="check_circle" filled size={16} />
+                  <span className="tnum">
+                    {locale === "th"
+                      ? `พร้อมส่งออก: ${readySlots.length} ตัวอักษร${
+                          readySlots.length <= 12
+                            ? ` (${readySlots.map((s) => s.display_char).join(" ")})`
+                            : ""
+                        }`
+                      : `Ready: ${readySlots.length} glyph${readySlots.length === 1 ? "" : "s"}${
+                          readySlots.length <= 12
+                            ? ` (${readySlots.map((s) => s.display_char).join(" ")})`
+                            : ""
+                        }`}
+                  </span>
                 </span>
               </div>
             )
@@ -333,7 +388,7 @@ export function Step5Export({
                   if (d) setOutDir(d);
                 }}
               >
-                <FolderOpen size={13} aria-hidden="true" />
+                <MIcon name="folder_open" size={16} />
               </button>
             </div>
 
@@ -347,7 +402,7 @@ export function Step5Export({
               disabled={exporting || noVisibleGlyphs || !project.export_targets.some((t) => t.enabled)}
               onClick={handleExportAll}
             >
-              <Download size={14} aria-hidden="true" />
+              <MIcon name="download" size={17} />
               <span>{exporting ? (locale === "th" ? "กำลังส่งออก…" : "Exporting…") : dict.actions.exportSelected}</span>
             </button>
           </div>
@@ -358,10 +413,13 @@ export function Step5Export({
           {selectedTarget && (
             <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                <strong style={{ fontSize: "13.5px" }}>{selectedTarget.label}</strong>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                  <MIcon name={formatMeta(selectedTarget.format).icon} size={18} style={{ color: "var(--accent-blue)" }} />
+                  <strong style={{ fontSize: "13.5px" }}>{selectedTarget.label}</strong>
+                </span>
                 {isAtlasTarget && (
-                  <button type="button" className="btn btn-sm" onClick={handlePreviewAtlas}>
-                    <Eye size={13} aria-hidden="true" />
+                  <button type="button" className="btn btn-sm btn-tinted" onClick={handlePreviewAtlas}>
+                    <MIcon name="visibility" size={15} />
                     <span>{dict.actions.previewAtlas}</span>
                   </button>
                 )}
@@ -586,34 +644,40 @@ export function Step5Export({
                           {locale === "th" ? "ระยะเงา X / Y" : "Shadow Offset X / Y"}
                         </label>
                         <div style={{ display: "flex", gap: "6px" }}>
-                          <input
-                            id="fx-shx"
-                            type="number"
-                            className="input tnum"
-                            value={selectedTarget.effects.shadow_offset_x}
-                            onChange={(e) =>
-                              updateTarget(selectedTarget.id, {
-                                effects: {
-                                  ...selectedTarget.effects,
-                                  shadow_offset_x: Number(e.target.value) || 0,
-                                },
-                              })
-                            }
-                          />
-                          <input
-                            aria-label="Shadow Offset Y"
-                            type="number"
-                            className="input tnum"
-                            value={selectedTarget.effects.shadow_offset_y}
-                            onChange={(e) =>
-                              updateTarget(selectedTarget.id, {
-                                effects: {
-                                  ...selectedTarget.effects,
-                                  shadow_offset_y: Number(e.target.value) || 0,
-                                },
-                              })
-                            }
-                          />
+                          <div className="input-prefix-wrap">
+                            <span className="input-prefix-tag">X</span>
+                            <input
+                              id="fx-shx"
+                              type="number"
+                              className="input tnum"
+                              value={selectedTarget.effects.shadow_offset_x}
+                              onChange={(e) =>
+                                updateTarget(selectedTarget.id, {
+                                  effects: {
+                                    ...selectedTarget.effects,
+                                    shadow_offset_x: Number(e.target.value) || 0,
+                                  },
+                                })
+                              }
+                            />
+                          </div>
+                          <div className="input-prefix-wrap">
+                            <span className="input-prefix-tag">Y</span>
+                            <input
+                              aria-label="Shadow Offset Y"
+                              type="number"
+                              className="input tnum"
+                              value={selectedTarget.effects.shadow_offset_y}
+                              onChange={(e) =>
+                                updateTarget(selectedTarget.id, {
+                                  effects: {
+                                    ...selectedTarget.effects,
+                                    shadow_offset_y: Number(e.target.value) || 0,
+                                  },
+                                })
+                              }
+                            />
+                          </div>
                         </div>
                       </div>
                       <div className="field">
@@ -621,38 +685,44 @@ export function Step5Export({
                           {locale === "th" ? "ระยะขอบ Padding / Extrude" : "Padding / Extrude"}
                         </label>
                         <div style={{ display: "flex", gap: "6px" }}>
-                          <input
-                            id="fx-ext"
-                            type="number"
-                            className="input tnum"
-                            min={0}
-                            max={16}
-                            value={selectedTarget.effects.padding}
-                            onChange={(e) =>
-                              updateTarget(selectedTarget.id, {
-                                effects: {
-                                  ...selectedTarget.effects,
-                                  padding: Number(e.target.value) || 0,
-                                },
-                              })
-                            }
-                          />
-                          <input
-                            aria-label="Edge Extrude"
-                            type="number"
-                            className="input tnum"
-                            min={0}
-                            max={8}
-                            value={selectedTarget.effects.extrude}
-                            onChange={(e) =>
-                              updateTarget(selectedTarget.id, {
-                                effects: {
-                                  ...selectedTarget.effects,
-                                  extrude: Number(e.target.value) || 0,
-                                },
-                              })
-                            }
-                          />
+                          <div className="input-prefix-wrap">
+                            <span className="input-prefix-tag">Pad</span>
+                            <input
+                              id="fx-ext"
+                              type="number"
+                              className="input tnum"
+                              min={0}
+                              max={16}
+                              value={selectedTarget.effects.padding}
+                              onChange={(e) =>
+                                updateTarget(selectedTarget.id, {
+                                  effects: {
+                                    ...selectedTarget.effects,
+                                    padding: Number(e.target.value) || 0,
+                                  },
+                                })
+                              }
+                            />
+                          </div>
+                          <div className="input-prefix-wrap">
+                            <span className="input-prefix-tag">Ext</span>
+                            <input
+                              aria-label="Edge Extrude"
+                              type="number"
+                              className="input tnum"
+                              min={0}
+                              max={8}
+                              value={selectedTarget.effects.extrude}
+                              onChange={(e) =>
+                                updateTarget(selectedTarget.id, {
+                                  effects: {
+                                    ...selectedTarget.effects,
+                                    extrude: Number(e.target.value) || 0,
+                                  },
+                                })
+                              }
+                            />
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -702,7 +772,7 @@ export function Step5Export({
                     void handleOpenOutputFolder(summary.output_dir);
                   }}
                 >
-                  <FolderOpen size={13} aria-hidden="true" />
+                  <MIcon name="folder_open" size={15} />
                   <span>{locale === "th" ? "เปิดโฟลเดอร์ที่ส่งออก" : "Open Output Folder"}</span>
                 </button>
               </div>

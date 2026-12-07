@@ -1,5 +1,5 @@
-import { FolderOpen, Moon, Save, Sun } from "lucide-react";
 import type { Dict, Locale } from "../i18n/useI18n";
+import { MIcon } from "./MIcon";
 
 interface TopBarProps {
   dict: Dict;
@@ -12,6 +12,8 @@ interface TopBarProps {
   onOpenProject: () => void;
   onSaveProject: () => void;
 }
+
+const STEP_ICONS = ["tune", "draw", "format_line_spacing", "sports_esports", "output"] as const;
 
 export function TopBar({
   dict,
@@ -42,27 +44,30 @@ export function TopBar({
             aria-current={activeStep === idx ? "step" : undefined}
             onClick={() => onSelectStep(idx)}
           >
-            {label}
+            <MIcon name={STEP_ICONS[idx] || "circle"} size={16} filled={activeStep === idx} />
+            <span>{label}</span>
           </button>
         ))}
       </nav>
 
       <div className="topbar-actions">
         <button type="button" className="btn btn-sm" onClick={onOpenProject}>
-          <FolderOpen size={14} aria-hidden="true" />
+          <MIcon name="folder_open" size={16} />
           <span>{dict.actions.openProject}</span>
         </button>
         <button type="button" className="btn btn-sm" onClick={onSaveProject}>
-          <Save size={14} aria-hidden="true" />
+          <MIcon name="save" size={16} />
           <span>{dict.actions.saveProject}</span>
         </button>
+        <span className="topbar-sep" aria-hidden="true" />
         <button
           type="button"
           className="btn btn-sm tnum"
           aria-label="Toggle UI Language"
           onClick={onToggleLocale}
         >
-          {locale === "th" ? "TH / EN" : "EN / TH"}
+          <MIcon name="translate" size={15} />
+          <span>{locale === "th" ? "TH / EN" : "EN / TH"}</span>
         </button>
         <button
           type="button"
@@ -70,7 +75,7 @@ export function TopBar({
           aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
           onClick={onToggleTheme}
         >
-          {theme === "light" ? <Moon size={14} aria-hidden="true" /> : <Sun size={14} aria-hidden="true" />}
+          <MIcon name={theme === "light" ? "dark_mode" : "light_mode"} size={16} />
         </button>
       </div>
     </header>

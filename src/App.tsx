@@ -124,7 +124,7 @@ export function App() {
         onSaveProject={handleSaveProject}
       />
 
-      <main className="workspace-main">
+      <main className={activeStep === 1 ? "workspace-main is-studio" : "workspace-main"}>
         {activeStep === 0 && (
           <Step1Sources
             project={project}
@@ -141,6 +141,7 @@ export function App() {
             project={project}
             dict={dict}
             locale={locale}
+            theme={theme}
             coverage={coverage}
             onChange={setProject}
             onNotify={notify}

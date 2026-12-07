@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, ShieldCheck, Wand2 } from "lucide-react";
 import { api } from "../lib/tauriApi";
 import type { Dict, Locale } from "../i18n/useI18n";
 import type {
@@ -9,6 +8,7 @@ import type {
   SafeZoneReport,
   SaraForgeProject,
 } from "../types/project";
+import { MIcon } from "../components/MIcon";
 import { PreviewPane } from "../components/PreviewPane";
 
 interface Step3ThaiMetricsProps {
@@ -127,15 +127,20 @@ export function Step3ThaiMetrics({
         {/* Left: Grouped Controls */}
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <details className="sf-section" open>
-            <summary>{locale === "th" ? "สัดส่วนไทย–อังกฤษ และ Baseline" : "Thai–English Scale & Baseline"}</summary>
+            <summary>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                <MIcon name="aspect_ratio" size={17} style={{ color: "var(--accent-blue)" }} />
+                <span>{locale === "th" ? "สัดส่วนไทย–อังกฤษ และ Baseline" : "Thai–English Scale & Baseline"}</span>
+              </span>
+            </summary>
             <div className="sf-section-body">
               <button
                 type="button"
-                className="btn btn-blue btn-sm"
+                className="btn btn-tinted btn-sm"
                 disabled={!hasExternalSources}
                 onClick={handleAutoMatch}
               >
-                <Wand2 size={13} aria-hidden="true" />
+                <MIcon name="auto_fix_high" size={15} />
                 <span>{dict.actions.autoMatch}</span>
               </button>
               {!hasExternalSources && (
@@ -197,12 +202,31 @@ export function Step3ThaiMetrics({
           </details>
 
           <details className="sf-section" open>
-            <summary>{locale === "th" ? "Safe Zone (กันสระบน-ล่างโดนตัด)" : "Safe-Zone Clipping Fitter"}</summary>
+            <summary>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                <MIcon
+                  name={safeZone?.is_clipped ? "warning" : "verified_user"}
+                  filled
+                  size={17}
+                  style={{ color: safeZone?.is_clipped ? "var(--accent-red)" : "var(--accent-emerald)" }}
+                />
+                <span>{locale === "th" ? "Safe Zone (กันสระบน-ล่างโดนตัด)" : "Safe-Zone Clipping Fitter"}</span>
+              </span>
+            </summary>
             <div className="sf-section-body">
               {safeZone && (
-                <div className="panel-subtle" style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span className="status-pill" data-tone={safeZone.is_clipped ? "warn" : "ok"}>
+                <div className="alert-banner" data-tone={safeZone.is_clipped ? "danger" : "ok"}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      fontWeight: 600,
+                      color: safeZone.is_clipped ? "var(--accent-red)" : "var(--accent-emerald)",
+                    }}
+                  >
+                    <MIcon name={safeZone.is_clipped ? "warning" : "check_circle"} filled size={16} />
+                    <span>
                       {safeZone.is_clipped
                         ? dict.hints.clippingWarn
                             .replace("{top}", String(safeZone.top_clip_units))
@@ -247,10 +271,10 @@ export function Step3ThaiMetrics({
               <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className={`btn btn-sm ${safeZone?.is_clipped ? "btn-tinted" : ""}`}
                   onClick={() => handleFitSafeZone("expand_metrics")}
                 >
-                  <ShieldCheck size={13} aria-hidden="true" />
+                  <MIcon name="expand" size={15} />
                   <span>{locale === "th" ? "ขยายกรอบ Asc/Desc อัตโนมัติ" : "Expand Line Metrics"}</span>
                 </button>
                 <button
@@ -258,6 +282,7 @@ export function Step3ThaiMetrics({
                   className="btn btn-sm"
                   onClick={() => handleFitSafeZone("compress_marks")}
                 >
+                  <MIcon name="compress" size={15} />
                   <span>{locale === "th" ? "บีบระยะสระให้อยู่ในกรอบเดิม" : "Compress Marks Into Box"}</span>
                 </button>
               </div>
@@ -265,7 +290,12 @@ export function Step3ThaiMetrics({
           </details>
 
           <details className="sf-section" open>
-            <summary>{locale === "th" ? "OpenType GPOS/GSUB & ช่อง PUA ไทย" : "OpenType & Thai PUA Fixing"}</summary>
+            <summary>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                <MIcon name="tune" size={17} style={{ color: "var(--accent-pink)" }} />
+                <span>{locale === "th" ? "OpenType GPOS/GSUB & ช่อง PUA ไทย" : "OpenType & Thai PUA Fixing"}</span>
+              </span>
+            </summary>
             <div className="sf-section-body">
               <label className="check-row">
                 <input
@@ -384,14 +414,17 @@ export function Step3ThaiMetrics({
           </details>
         </div>
 
-        {/* Right: Persistent Live Preview */}
+        {/* Right: Persistent Live Preview + Safe Zone Guide */}
         <section className="panel" style={{ display: "flex", flexDirection: "column", gap: "12px", position: "sticky", top: "8px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-            <strong style={{ fontSize: "13.5px" }}>
-              {locale === "th" ? "พรีวิวสระไทย + ภาษาอังกฤษสด" : "Live Thai + English Render"}
-            </strong>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+              <MIcon name="visibility" size={18} style={{ color: "var(--accent-blue)" }} />
+              <strong style={{ fontSize: "13.5px" }}>
+                {locale === "th" ? "พรีวิวสระไทย + ภาษาอังกฤษสด" : "Live Thai + English Render"}
+              </strong>
+            </span>
 
-            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+            <div className="toolbar-inline">
               <label className="check-row">
                 <input
                   type="checkbox"
@@ -403,7 +436,7 @@ export function Step3ThaiMetrics({
 
               <select
                 aria-label="Preview backdrop"
-                className="select"
+                className="select select-sm"
                 style={{ width: "auto" }}
                 value={backdrop}
                 onChange={(e) => setBackdrop(e.target.value as "dark" | "light" | "checker")}
@@ -413,13 +446,9 @@ export function Step3ThaiMetrics({
                 <option value="checker">{dict.labels.backdropChecker}</option>
               </select>
 
-              <button
-                type="button"
-                className="btn btn-blue btn-sm"
-                onClick={() => onGoStep(3)}
-              >
+              <button type="button" className="btn btn-blue btn-sm" onClick={() => onGoStep(3)}>
                 <span>{locale === "th" ? "ถัดไป: พรีวิวในเกม" : "Next: Game Preview"}</span>
-                <ArrowRight size={13} aria-hidden="true" />
+                <MIcon name="arrow_forward" size={15} />
               </button>
             </div>
           </div>
@@ -476,6 +505,40 @@ export function Step3ThaiMetrics({
             showGuides={showGuides}
             locale={locale}
           />
+
+          {/* Compact Safe-Zone Metrics Reference Card */}
+          <div className="panel-subtle" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                <MIcon name="straighten" size={15} style={{ color: "var(--accent-pink)" }} />
+                <span>{locale === "th" ? "ค่ากรอบความสูงฟอนต์ (Line Box Reference)" : "Line Box Bounds Reference"}</span>
+              </span>
+              {safeZone && safeZone.is_clipped && (
+                <span className="status-pill tnum" data-tone="info">
+                  {locale === "th"
+                    ? `แนะนำ Asc ${safeZone.recommended_ascender}u / Desc ${safeZone.recommended_descender}u`
+                    : `Recommended Asc ${safeZone.recommended_ascender}u / Desc ${safeZone.recommended_descender}u`}
+                </span>
+              )}
+            </div>
+
+            <div className="grid-3">
+              <div className="panel-subtle" style={{ padding: "8px 10px" }}>
+                <div style={{ fontSize: "11px", color: "var(--accent-pink)", fontWeight: 600 }}>Ascender (ขอบบน)</div>
+                <div className="mono tnum" style={{ fontSize: "13px", fontWeight: 600 }}>{project.metrics.ascender}u</div>
+              </div>
+              <div className="panel-subtle" style={{ padding: "8px 10px" }}>
+                <div style={{ fontSize: "11px", color: "var(--accent-blue)", fontWeight: 600 }}>Baseline / Scale</div>
+                <div className="mono tnum" style={{ fontSize: "13px", fontWeight: 600 }}>
+                  {project.metrics.thai_baseline_offset}u · {(project.metrics.thai_scale * 100).toFixed(0)}%
+                </div>
+              </div>
+              <div className="panel-subtle" style={{ padding: "8px 10px" }}>
+                <div style={{ fontSize: "11px", color: "var(--accent-pink)", fontWeight: 600 }}>Descender (ขอบล่าง)</div>
+                <div className="mono tnum" style={{ fontSize: "13px", fontWeight: 600 }}>{project.metrics.descender}u</div>
+              </div>
+            </div>
+          </div>
         </section>
       </div>
     </div>
