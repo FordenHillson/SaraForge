@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import { ShieldCheck, Wand2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowRight, ShieldCheck, Wand2 } from "lucide-react";
 import { api } from "../lib/tauriApi";
 import type { Dict, Locale } from "../i18n/useI18n";
 import type {
+  CoverageReport,
   PreviewRenderMode,
   SafeZoneMode,
   SafeZoneReport,
@@ -14,21 +15,60 @@ interface Step3ThaiMetricsProps {
   project: SaraForgeProject;
   dict: Dict;
   locale: Locale;
+  coverage: CoverageReport | null;
   onChange: (p: SaraForgeProject) => void;
   onNotify: (msg: string, tone?: "info" | "error") => void;
+  onGoStep: (step: number) => void;
 }
+
+const DEFAULT_THAI_METRICS_SAMPLE =
+  "HP 100  ปี้ ฝื๋อ ฟุ้ง ญี่ปุ่น ฎีกา ฐาน\nกตัญญู น้ำปั่น ต่ำต้อย Boss Lv.99";
 
 export function Step3ThaiMetrics({
   project,
   dict,
   locale,
+  coverage,
   onChange,
   onNotify,
+  onGoStep,
 }: Step3ThaiMetricsProps) {
   const [safeZone, setSafeZone] = useState<SafeZoneReport | null>(null);
   const [previewMode, setPreviewMode] = useState<PreviewRenderMode>("open_type_shaped");
   const [backdrop, setBackdrop] = useState<"dark" | "light" | "checker">("dark");
   const [showGuides, setShowGuides] = useState(true);
+  const [sampleFilter, setSampleFilter] = useState<"auto" | "full">("auto");
+
+  const availableChars = useMemo(() => {
+    if (!coverage) return [];
+    return coverage.slots.filter(
+      (s) =>
+        s.status !== "empty" &&
+        s.status !== "pua_auto" &&
+        s.codepoint !== 0x0020 &&
+        s.codepoint !== 0x200b &&
+        s.codepoint !== 0x200c &&
+        s.codepoint !== 0xfeff &&
+        !s.is_combining
+    );
+  }, [coverage]);
+
+  const smartProjectSample = useMemo(() => {
+    if (availableChars.length === 0) return DEFAULT_THAI_METRICS_SAMPLE;
+    if (availableChars.length === 1) {
+      const ch = availableChars[0].display_char;
+      return `${ch}  ${ch}${ch}${ch}`;
+    }
+    const chars = availableChars.slice(0, 14).map((s) => s.display_char);
+    return `${chars.join(" ")}  ${chars.slice(0, 3).join("")}`;
+  }, [availableChars]);
+
+  const useProjectSample =
+    sampleFilter === "auto" && availableChars.length > 0 && availableChars.length < 15;
+  const previewText = useProjectSample ? smartProjectSample : DEFAULT_THAI_METRICS_SAMPLE;
+  const hasExternalSources = Boolean(
+    project.sources.base_font?.path || project.sources.thai_font?.path
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -89,10 +129,22 @@ export function Step3ThaiMetrics({
           <details className="sf-section" open>
             <summary>{locale === "th" ? "สัดส่วนไทย–อังกฤษ และ Baseline" : "Thai–English Scale & Baseline"}</summary>
             <div className="sf-section-body">
-              <button type="button" className="btn btn-blue btn-sm" onClick={handleAutoMatch}>
+              <button
+                type="button"
+                className="btn btn-blue btn-sm"
+                disabled={!hasExternalSources}
+                onClick={handleAutoMatch}
+              >
                 <Wand2 size={13} aria-hidden="true" />
                 <span>{dict.actions.autoMatch}</span>
               </button>
+              {!hasExternalSources && (
+                <p style={{ fontSize: "11.5px", color: "var(--ink-secondary)" }}>
+                  {locale === "th"
+                    ? "แถบปรับขนาดไทย–อังกฤษใช้กับฟอนต์ต้นทางภายนอก ตัวอักษรที่วาดเองปรับขนาดได้โดยตรงใน Step 2"
+                    : "Scale/Baseline applies to imported external fonts. Custom-drawn glyphs are sized in Step 2."}
+                </p>
+              )}
 
               <div className="range-row">
                 <div className="range-head">
@@ -360,8 +412,40 @@ export function Step3ThaiMetrics({
                 <option value="light">{dict.labels.backdropLight}</option>
                 <option value="checker">{dict.labels.backdropChecker}</option>
               </select>
+
+              <button
+                type="button"
+                className="btn btn-blue btn-sm"
+                onClick={() => onGoStep(3)}
+              >
+                <span>{locale === "th" ? "ถัดไป: พรีวิวในเกม" : "Next: Game Preview"}</span>
+                <ArrowRight size={13} aria-hidden="true" />
+              </button>
             </div>
           </div>
+
+          {availableChars.length > 0 && availableChars.length < 15 && (
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-pressed={sampleFilter === "auto"}
+                onClick={() => setSampleFilter("auto")}
+              >
+                {locale === "th"
+                  ? `ตัวอักษรที่มีในโปรเจกต์ (${availableChars.length})`
+                  : `Project Glyphs (${availableChars.length})`}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-pressed={sampleFilter === "full"}
+                onClick={() => setSampleFilter("full")}
+              >
+                {locale === "th" ? "ประโยคทดสอบสระไทย" : "Thai Torture Sample"}
+              </button>
+            </div>
+          )}
 
           <div role="tablist" aria-label="Render mode">
             {(
@@ -385,7 +469,7 @@ export function Step3ThaiMetrics({
 
           <PreviewPane
             project={project}
-            text={"HP 100  ปี้ ฝื๋อ ฟุ้ง ญี่ปุ่น ฎีกา ฐาน\nกตัญญู น้ำปั่น ต่ำต้อย Boss Lv.99"}
+            text={previewText}
             fontSize={36}
             mode={previewMode}
             backdrop={backdrop}

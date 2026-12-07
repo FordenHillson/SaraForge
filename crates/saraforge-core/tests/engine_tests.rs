@@ -6,15 +6,16 @@ use saraforge_core::batch::run_batch_export;
 use saraforge_core::coverage::compute_coverage_report;
 use saraforge_core::font_io::{collect_supported_codepoints, inspect_font_bytes, list_ttc_faces, read_font_bytes};
 use saraforge_core::glyph_convert::{
-    import_bulk_glyph_folder, parse_codepoint_from_filename, pixel_bitmap_to_contours,
-    svg_to_contours, trace_image_bytes_to_glyph, trace_image_bytes_with_options, TraceOptions,
+    compute_glyph_auto_advance, import_bulk_glyph_folder, parse_codepoint_from_filename,
+    pixel_bitmap_to_contours, svg_to_contours, trace_image_bytes_to_glyph,
+    trace_image_bytes_with_options, TraceOptions,
 };
 use saraforge_core::merge::{compile_project_ttf, FontSourceBytes};
 use saraforge_core::metrics::{analyze_safe_zone, apply_safe_zone_to_project, auto_match_thai_to_english};
 use saraforge_core::preview::{render_font_preview, PreviewRenderMode};
 use saraforge_core::project::{
     AtlasEffectConfig, AtlasTextureFormat, BmFontDescriptorFormat, CharsetSelection, CreationMode,
-    EditableGlyph, EnginePreset, ExportTarget, FontSourceRef, GlyphOrigin,
+    EditableGlyph, EnginePreset, ExportFormatKind, ExportTarget, FontSourceRef, GlyphOrigin,
     PixelBitmap, PixelGridConfig, SafeZoneMode, SaraForgeProject, ThaiFixConfig,
 };
 use saraforge_core::template_sheet::{export_template_png, export_template_svg, import_template_png, TemplateSheetGroup};
@@ -404,4 +405,130 @@ fn test_real_windows_fonts_merge_gpos_pua_atlas_and_cli() {
     assert!(summary.files.iter().any(|f| f.path.ends_with("_pua.tbl")));
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_single_glyph_ko_kai_end_to_end() {
+    // 1. Pixel mode new_blank defaults to only TTF enabled (avoiding 7-file clutter on first export)
+    let mut project = SaraForgeProject::new_blank(CreationMode::Pixel, "TestKoKai");
+    assert_eq!(
+        project.export_targets.iter().filter(|t| t.enabled).count(),
+        1
+    );
+    assert!(project
+        .export_targets
+        .iter()
+        .any(|t| t.enabled && t.format == ExportFormatKind::Ttf));
+
+    // 2. Draw a simple 'ก' pixel bitmap at 0x0E01 and auto-fit advance width
+    let grid = project.pixel_grid.clone();
+    let mut cells = vec![false; (grid.width * grid.height) as usize];
+    // Draw vertical left leg, arch, and vertical right leg inside 16x24 grid
+    for r in 8..18 {
+        cells[(r * grid.width + 4) as usize] = true;
+        cells[(r * grid.width + 11) as usize] = true;
+    }
+    for c in 4..=11 {
+        cells[(8 * grid.width + c) as usize] = true;
+    }
+    let bm = PixelBitmap {
+        width: grid.width,
+        height: grid.height,
+        cells,
+    };
+    let (contours, expected_adv, expected_lsb) =
+        pixel_bitmap_to_contours(&bm, &grid, project.units_per_em);
+    assert!(!contours.is_empty());
+
+    let mut ko_kai = EditableGlyph {
+        codepoint: 0x0E01,
+        advance_width: 0,
+        lsb: 0,
+        pixel_bitmap: Some(bm),
+        contours,
+        anchors: Vec::new(),
+        origin: GlyphOrigin::PixelDrawn,
+    };
+    let (adv, lsb) = compute_glyph_auto_advance(&ko_kai, &grid, project.units_per_em);
+    assert_eq!(adv, expected_adv);
+    assert_eq!(lsb, expected_lsb);
+    ko_kai.advance_width = adv;
+    ko_kai.lsb = lsb;
+    project.glyph_overrides.insert(0x0E01, ko_kai);
+
+    // 3. Test trace_image_bytes_with_options pixel_mode + non-identity scale/offset clears stale pixel_bitmap
+    let mut single_png = RgbaImage::from_pixel(64, 64, Rgba([255, 255, 255, 255]));
+    for y in 16..48 {
+        for x in 20..44 {
+            single_png.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+        }
+    }
+    let mut sp_bytes = Vec::new();
+    single_png
+        .write_to(&mut Cursor::new(&mut sp_bytes), ImageFormat::Png)
+        .unwrap();
+    let traced_pixel_scaled = trace_image_bytes_with_options(
+        0x0E02,
+        &sp_bytes,
+        &grid,
+        project.units_per_em,
+        &TraceOptions {
+            pixel_mode: true,
+            threshold: 150,
+            smoothness: 0.4,
+            scale: 1.25,
+            offset_x: 30.0,
+            offset_y: 15.0,
+        },
+    )
+    .unwrap();
+    assert!(!traced_pixel_scaled.contours.is_empty());
+    assert!(
+        traced_pixel_scaled.pixel_bitmap.is_none(),
+        "Scaled/offset traced glyph must clear stale pixel_bitmap so save preserves transforms"
+    );
+
+    // 4. Compile 1-glyph TTF ('ก' only) and verify visible_glyph_count == 1 + preview
+    let compiled = compile_project_ttf(
+        &project,
+        FontSourceBytes {
+            base: None,
+            thai: None,
+            fallback: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(compiled.visible_glyph_count, 1);
+    let face = Face::parse(&compiled.bytes, 0).unwrap();
+    assert!(face.glyph_index('ก').is_some());
+
+    let prev = render_font_preview(
+        &compiled.bytes,
+        "ก  กกก",
+        36.0,
+        PreviewRenderMode::OpenTypeShaped,
+        &project.thai_fix,
+        [255, 255, 255, 255],
+    )
+    .unwrap();
+    assert!(prev.width > 100 && !prev.image_base64.is_empty());
+
+    // 5. Run batch export for TTF + BMFont + MSDF on 1-glyph font
+    for target in &mut project.export_targets {
+        target.enabled = matches!(
+            target.format,
+            ExportFormatKind::Ttf | ExportFormatKind::BmFont | ExportFormatKind::MsdfAtlas
+        );
+        if matches!(target.format, ExportFormatKind::BmFont | ExportFormatKind::MsdfAtlas) {
+            target.atlas_size = 512;
+        }
+    }
+    let out_dir = std::env::temp_dir().join("saraforge_single_ko_kai_out");
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let summary = run_batch_export(&project, &out_dir, |_lbl, _d, _t| {}).unwrap();
+    assert_eq!(summary.visible_glyph_count, 1);
+    assert!(summary.files.iter().any(|f| f.path.ends_with(".ttf")));
+    assert!(summary.files.iter().any(|f| f.path.ends_with(".fnt")));
+    assert!(summary.files.iter().any(|f| f.path.ends_with("_tmp.json")));
+    let _ = std::fs::remove_dir_all(&out_dir);
 }

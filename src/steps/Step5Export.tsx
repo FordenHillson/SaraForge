@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Download, Eye, FolderOpen, Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ArrowLeft, Download, Eye, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { api, pickExportDirectory } from "../lib/tauriApi";
 import type { Dict, Locale } from "../i18n/useI18n";
 import type {
@@ -8,6 +8,7 @@ import type {
   BatchExportSummary,
   BmFontDescriptorFormat,
   CharsetSelection,
+  CoverageReport,
   ExportFormatKind,
   ExportTarget,
   SaraForgeProject,
@@ -17,23 +18,74 @@ interface Step5ExportProps {
   project: SaraForgeProject;
   dict: Dict;
   locale: Locale;
+  coverage: CoverageReport | null;
   onChange: (p: SaraForgeProject) => void;
   onNotify: (msg: string, tone?: "info" | "error") => void;
+  onGoStep: (step: number) => void;
+}
+
+const LAST_OUT_DIR_KEY = "saraforge_last_out_dir";
+
+function formatKindLabel(fmt: ExportFormatKind): string {
+  switch (fmt) {
+    case "ttf":
+      return "TTF";
+    case "otf":
+      return "OTF";
+    case "bm_font":
+      return "BMFont";
+    case "sdf_atlas":
+      return "SDF";
+    case "msdf_atlas":
+      return "MSDF";
+    case "pua_table_pack":
+      return "PUA Pack";
+  }
 }
 
 export function Step5Export({
   project,
   dict,
   locale,
+  coverage,
   onChange,
   onNotify,
+  onGoStep,
 }: Step5ExportProps) {
-  const [outDir, setOutDir] = useState("");
+  const [outDir, setOutDirState] = useState(() => {
+    try {
+      return window.localStorage.getItem(LAST_OUT_DIR_KEY) || "";
+    } catch {
+      return "";
+    }
+  });
+  const setOutDir = (dir: string) => {
+    setOutDirState(dir);
+    try {
+      if (dir) window.localStorage.setItem(LAST_OUT_DIR_KEY, dir);
+    } catch {
+      // Ignore storage errors
+    }
+  };
   const [selectedId, setSelectedId] = useState<string>(project.export_targets[0]?.id || "");
   const [atlasPreview, setAtlasPreview] = useState<AtlasPreviewOutput | null>(null);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState<{ label: string; done: number; total: number } | null>(null);
   const [summary, setSummary] = useState<BatchExportSummary | null>(null);
+
+  const readySlots = useMemo(() => {
+    if (!coverage) return [];
+    return coverage.slots.filter(
+      (s) =>
+        s.status !== "empty" &&
+        s.status !== "pua_auto" &&
+        s.codepoint !== 0x0020 &&
+        s.codepoint !== 0x200b &&
+        s.codepoint !== 0x200c &&
+        s.codepoint !== 0xfeff
+    );
+  }, [coverage]);
+  const noVisibleGlyphs = coverage !== null && readySlots.length === 0;
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -130,6 +182,14 @@ export function Step5Export({
     }
   };
 
+  const handleOpenOutputFolder = async (dir: string) => {
+    try {
+      await api.openFolderInExplorer(dir);
+    } catch (e) {
+      onNotify(String(e), "error");
+    }
+  };
+
   const isAtlasTarget =
     selectedTarget &&
     (selectedTarget.format === "bm_font" ||
@@ -180,7 +240,7 @@ export function Step5Export({
                   <span style={{ fontWeight: 500 }}>{t.label}</span>
                 </label>
 
-                <span className="status-pill tnum">{t.format}</span>
+                <span className="status-pill tnum">{formatKindLabel(t.format)}</span>
                 {project.export_targets.length > 1 && (
                   <button
                     type="button"
@@ -201,12 +261,65 @@ export function Step5Export({
             ))}
           </div>
 
+          {/* Pre-Export Readiness Check */}
+          {noVisibleGlyphs ? (
+            <div
+              className="panel-subtle"
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "8px",
+                boxShadow: "0 0 0 1px var(--accent-red)",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--accent-red)", fontWeight: 600, fontSize: "12.5px" }}>
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>
+                  {locale === "th"
+                    ? "ยังไม่มีตัวอักษรในโปรเจกต์ (0 ตัว)"
+                    : "No glyphs ready to export (0 glyphs)"}
+                </span>
+              </div>
+              <p style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
+                {locale === "th"
+                  ? "กรุณานำเข้าหรือวาดตัวอักษรอย่างน้อย 1 ตัวก่อนส่งออก"
+                  : "Import or draw at least 1 character before exporting."}
+              </p>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onGoStep(1)}
+              >
+                <ArrowLeft size={13} aria-hidden="true" />
+                <span>{locale === "th" ? "ไป Step 2 เพื่อสร้างตัวอักษร" : "Go to Step 2"}</span>
+              </button>
+            </div>
+          ) : (
+            coverage && (
+              <div className="panel-subtle" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                <span className="status-pill tnum" data-tone="ok">
+                  {locale === "th"
+                    ? `พร้อมส่งออก: ${readySlots.length} ตัวอักษร${
+                        readySlots.length <= 12
+                          ? ` (${readySlots.map((s) => s.display_char).join(" ")})`
+                          : ""
+                      }`
+                    : `Ready: ${readySlots.length} glyph${readySlots.length === 1 ? "" : "s"}${
+                        readySlots.length <= 12
+                          ? ` (${readySlots.map((s) => s.display_char).join(" ")})`
+                          : ""
+                      }`}
+                </span>
+              </div>
+            )
+          )}
+
           {/* Output Directory & Export Button */}
           <div className="panel-subtle" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             <div style={{ display: "flex", gap: "6px" }}>
               <input
                 className="input mono"
-                aria-label="Output directory"
+                aria-label={locale === "th" ? "โฟลเดอร์ปลายทาง" : "Output directory"}
                 placeholder={locale === "th" ? "เลือกโฟลเดอร์ปลายทาง…" : "Choose output directory…"}
                 value={outDir}
                 onChange={(e) => setOutDir(e.target.value)}
@@ -214,6 +327,7 @@ export function Step5Export({
               <button
                 type="button"
                 className="btn btn-sm"
+                aria-label={dict.actions.chooseFolder}
                 onClick={async () => {
                   const d = await pickExportDirectory();
                   if (d) setOutDir(d);
@@ -230,7 +344,7 @@ export function Step5Export({
             <button
               type="button"
               className="btn btn-blue"
-              disabled={exporting || !project.export_targets.some((t) => t.enabled)}
+              disabled={exporting || noVisibleGlyphs || !project.export_targets.some((t) => t.enabled)}
               onClick={handleExportAll}
             >
               <Download size={14} aria-hidden="true" />
@@ -255,7 +369,9 @@ export function Step5Export({
 
               <div className="grid-2">
                 <div className="field">
-                  <label className="field-label" htmlFor="t-label">Label</label>
+                  <label className="field-label" htmlFor="t-label">
+                    {locale === "th" ? "ชื่อเป้าหมาย" : "Label"}
+                  </label>
                   <input
                     id="t-label"
                     className="input"
@@ -264,7 +380,9 @@ export function Step5Export({
                   />
                 </div>
                 <div className="field">
-                  <label className="field-label" htmlFor="t-fmt">Format</label>
+                  <label className="field-label" htmlFor="t-fmt">
+                    {locale === "th" ? "รูปแบบไฟล์" : "Format"}
+                  </label>
                   <select
                     id="t-fmt"
                     className="select"
@@ -273,12 +391,26 @@ export function Step5Export({
                       updateTarget(selectedTarget.id, { format: e.target.value as ExportFormatKind })
                     }
                   >
-                    <option value="ttf">Patched TrueType (.ttf)</option>
-                    <option value="otf">OpenType (.otf)</option>
-                    <option value="bm_font">BMFont Bitmap Atlas (.fnt)</option>
-                    <option value="sdf_atlas">SDF Atlas (.png + TMP JSON)</option>
-                    <option value="msdf_atlas">MSDF Atlas (.png + TMP JSON)</option>
-                    <option value="pua_table_pack">PUA Mapping Pack (.json/.csv/.tbl + C#/JS)</option>
+                    <option value="ttf">
+                      {locale === "th" ? "ฟอนต์ TrueType (.ttf)" : "Patched TrueType (.ttf)"}
+                    </option>
+                    <option value="otf">
+                      {locale === "th" ? "ฟอนต์ OpenType (.otf)" : "OpenType (.otf)"}
+                    </option>
+                    <option value="bm_font">
+                      {locale === "th" ? "ภาพ Atlas BMFont (.fnt)" : "BMFont Bitmap Atlas (.fnt)"}
+                    </option>
+                    <option value="sdf_atlas">
+                      {locale === "th" ? "SDF Atlas (.png + TMP JSON)" : "SDF Atlas (.png + TMP JSON)"}
+                    </option>
+                    <option value="msdf_atlas">
+                      {locale === "th" ? "MSDF Atlas (.png + TMP JSON)" : "MSDF Atlas (.png + TMP JSON)"}
+                    </option>
+                    <option value="pua_table_pack">
+                      {locale === "th"
+                        ? "ตาราง PUA (.json/.csv/.tbl + C#/JS)"
+                        : "PUA Mapping Pack (.json/.csv/.tbl + C#/JS)"}
+                    </option>
                   </select>
                 </div>
               </div>
@@ -287,7 +419,9 @@ export function Step5Export({
                 <>
                   <div className="grid-3">
                     <div className="field">
-                      <label className="field-label" htmlFor="t-size">Font Size (px)</label>
+                      <label className="field-label" htmlFor="t-size">
+                        {locale === "th" ? "ขนาดฟอนต์ (px)" : "Font Size (px)"}
+                      </label>
                       <input
                         id="t-size"
                         type="number"
@@ -301,7 +435,9 @@ export function Step5Export({
                       />
                     </div>
                     <div className="field">
-                      <label className="field-label" htmlFor="t-atlas">Atlas Size (px)</label>
+                      <label className="field-label" htmlFor="t-atlas">
+                        {locale === "th" ? "ขนาดแผ่น Atlas (px)" : "Atlas Size (px)"}
+                      </label>
                       <select
                         id="t-atlas"
                         className="select tnum"
@@ -317,7 +453,9 @@ export function Step5Export({
                       </select>
                     </div>
                     <div className="field">
-                      <label className="field-label" htmlFor="t-tex">Texture</label>
+                      <label className="field-label" htmlFor="t-tex">
+                        {locale === "th" ? "ไฟล์รูปภาพ" : "Texture"}
+                      </label>
                       <select
                         id="t-tex"
                         className="select"
@@ -337,7 +475,9 @@ export function Step5Export({
 
                   <div className="grid-3">
                     <div className="field">
-                      <label className="field-label" htmlFor="t-charset">Charset</label>
+                      <label className="field-label" htmlFor="t-charset">
+                        {locale === "th" ? "ชุดตัวอักษร" : "Charset"}
+                      </label>
                       <select
                         id="t-charset"
                         className="select"
@@ -348,17 +488,29 @@ export function Step5Export({
                           })
                         }
                       >
-                        <option value="thai_eng_plus_pua">Thai + Eng + PUA</option>
-                        <option value="thai_and_english">Thai + Eng</option>
-                        <option value="thai_only">Thai Only</option>
-                        <option value="english_only">English Only</option>
-                        <option value="project_used_only">Project Edited + Thai</option>
+                        <option value="thai_eng_plus_pua">
+                          {locale === "th" ? "ไทย + อังกฤษ + PUA" : "Thai + Eng + PUA"}
+                        </option>
+                        <option value="thai_and_english">
+                          {locale === "th" ? "ไทย + อังกฤษ" : "Thai + Eng"}
+                        </option>
+                        <option value="thai_only">
+                          {locale === "th" ? "ไทยเท่านั้น" : "Thai Only"}
+                        </option>
+                        <option value="english_only">
+                          {locale === "th" ? "อังกฤษเท่านั้น" : "English Only"}
+                        </option>
+                        <option value="project_used_only">
+                          {locale === "th" ? "เฉพาะช่องที่มีในโปรเจกต์" : "Project Edited + Thai"}
+                        </option>
                       </select>
                     </div>
 
                     {selectedTarget.format === "bm_font" ? (
                       <div className="field">
-                        <label className="field-label" htmlFor="t-bmf">.fnt Encoding</label>
+                        <label className="field-label" htmlFor="t-bmf">
+                          {locale === "th" ? "รูปแบบไฟล์ .fnt" : ".fnt Encoding"}
+                        </label>
                         <select
                           id="t-bmf"
                           className="select"
@@ -376,7 +528,9 @@ export function Step5Export({
                       </div>
                     ) : (
                       <div className="field">
-                        <label className="field-label" htmlFor="t-spread">SDF Spread (px)</label>
+                        <label className="field-label" htmlFor="t-spread">
+                          {locale === "th" ? "ระยะกระจาย SDF (px)" : "SDF Spread (px)"}
+                        </label>
                         <input
                           id="t-spread"
                           type="number"
@@ -406,7 +560,9 @@ export function Step5Export({
                   {selectedTarget.format === "bm_font" && (
                     <div className="panel-subtle grid-3">
                       <div className="field">
-                        <label className="field-label" htmlFor="fx-stroke">Stroke Width (px)</label>
+                        <label className="field-label" htmlFor="fx-stroke">
+                          {locale === "th" ? "ความหนาขอบเส้น (px)" : "Stroke Width (px)"}
+                        </label>
                         <input
                           id="fx-stroke"
                           type="number"
@@ -426,7 +582,9 @@ export function Step5Export({
                         />
                       </div>
                       <div className="field">
-                        <label className="field-label" htmlFor="fx-shx">Shadow Offset X / Y</label>
+                        <label className="field-label" htmlFor="fx-shx">
+                          {locale === "th" ? "ระยะเงา X / Y" : "Shadow Offset X / Y"}
+                        </label>
                         <div style={{ display: "flex", gap: "6px" }}>
                           <input
                             id="fx-shx"
@@ -459,7 +617,9 @@ export function Step5Export({
                         </div>
                       </div>
                       <div className="field">
-                        <label className="field-label" htmlFor="fx-ext">Padding / Extrude</label>
+                        <label className="field-label" htmlFor="fx-ext">
+                          {locale === "th" ? "ระยะขอบ Padding / Extrude" : "Padding / Extrude"}
+                        </label>
                         <div style={{ display: "flex", gap: "6px" }}>
                           <input
                             id="fx-ext"
@@ -506,8 +666,9 @@ export function Step5Export({
             <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <strong style={{ fontSize: "13px" }}>
-                  Atlas Preview ({atlasPreview.page_width}×{atlasPreview.page_height} · {atlasPreview.glyph_count} glyphs ·{" "}
-                  {atlasPreview.page_count} page{atlasPreview.page_count > 1 ? "s" : ""})
+                  {locale === "th" ? "พรีวิวแผ่น Atlas" : "Atlas Preview"} ({atlasPreview.page_width}×
+                  {atlasPreview.page_height} · {atlasPreview.glyph_count} glyphs ·{" "}
+                  {atlasPreview.page_count} {locale === "th" ? "หน้า" : atlasPreview.page_count > 1 ? "pages" : "page"})
                 </strong>
               </div>
               <div className="preview-stage" data-backdrop="checker" style={{ maxBlockSize: "340px", overflowY: "auto" }}>
@@ -524,11 +685,27 @@ export function Step5Export({
 
           {summary && (
             <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-              <strong style={{ fontSize: "13px" }}>
-                {locale === "th"
-                  ? `ส่งออกสำเร็จ (${summary.files.length} ไฟล์, ${summary.glyph_count} glyphs)`
-                  : `Export Complete (${summary.files.length} files, ${summary.glyph_count} glyphs)`}
-              </strong>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <strong style={{ fontSize: "13px" }}>
+                  {locale === "th"
+                    ? `ส่งออกสำเร็จ (${summary.files.length} ไฟล์ · ${
+                        summary.visible_glyph_count ?? summary.glyph_count
+                      } ตัวอักษร)`
+                    : `Export Complete (${summary.files.length} files · ${
+                        summary.visible_glyph_count ?? summary.glyph_count
+                      } glyphs)`}
+                </strong>
+                <button
+                  type="button"
+                  className="btn btn-blue btn-sm"
+                  onClick={() => {
+                    void handleOpenOutputFolder(summary.output_dir);
+                  }}
+                >
+                  <FolderOpen size={13} aria-hidden="true" />
+                  <span>{locale === "th" ? "เปิดโฟลเดอร์ที่ส่งออก" : "Open Output Folder"}</span>
+                </button>
+              </div>
               <ul style={{ paddingInlineStart: "18px", fontSize: "12px", display: "flex", flexDirection: "column", gap: "4px" }}>
                 {summary.files.map((f) => (
                   <li key={f.path} className="mono">

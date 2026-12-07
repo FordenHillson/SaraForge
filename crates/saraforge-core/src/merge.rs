@@ -27,6 +27,7 @@ use crate::thai::pua::generate_pua_glyphs;
 pub struct CompiledFontOutput {
     pub bytes: Vec<u8>,
     pub glyph_count: usize,
+    pub visible_glyph_count: usize,
     pub safe_zone: SafeZoneReport,
     pub glyph_map: BTreeMap<u32, EditableGlyph>,
 }
@@ -114,6 +115,9 @@ pub fn compile_project_ttf(
                         }
                     }
                 }
+            }
+            if !resolved.contours.is_empty() {
+                ensure_truetype_winding(&mut resolved.contours);
             }
             if is_combining_mark(cp) {
                 resolved.advance_width = 0;
@@ -448,9 +452,14 @@ pub fn compile_project_ttf(
     }
 
     let bytes = fb.build();
+    let visible_glyph_count = glyph_map
+        .iter()
+        .filter(|(&cp, g)| cp != 0x0020 && cp != 0x200B && !g.contours.is_empty())
+        .count();
     Ok(CompiledFontOutput {
         bytes,
         glyph_count: glyph_order.len(),
+        visible_glyph_count,
         safe_zone,
         glyph_map,
     })

@@ -51,8 +51,14 @@ export const api = {
     ghostFontPath: string | null = null
   ) => invoke<GlyphEditPayload>("get_glyph_for_edit", { project, codepoint, ghostFontPath }),
 
-  saveGlyphEdit: (project: SaraForgeProject, glyph: EditableGlyph) =>
-    invoke<SaraForgeProject>("save_glyph_edit", { project, glyph }),
+  saveGlyphEdit: (
+    project: SaraForgeProject,
+    glyph: EditableGlyph,
+    autoFitWidth = false
+  ) => invoke<SaraForgeProject>("save_glyph_edit", { project, glyph, autoFitWidth }),
+
+  autoFitGlyphWidth: (project: SaraForgeProject, glyph: EditableGlyph) =>
+    invoke<EditableGlyph>("auto_fit_glyph_width_cmd", { project, glyph }),
 
   importSvgGlyphOptions: (
     project: SaraForgeProject,
@@ -166,8 +172,11 @@ export const api = {
       textColor,
     }),
 
-  renderComboStrip: (project: SaraForgeProject, codepoint: number) =>
-    invoke<PreviewRenderResult>("render_combo_strip_cmd", { project, codepoint }),
+  renderComboStrip: (
+    project: SaraForgeProject,
+    codepoint: number,
+    draftGlyph: EditableGlyph | null = null
+  ) => invoke<PreviewRenderResult>("render_combo_strip_cmd", { project, codepoint, draftGlyph }),
 
   convertThaiPua: (project: SaraForgeProject, text: string) =>
     invoke<string>("convert_thai_pua_cmd", { project, text }),
@@ -177,6 +186,9 @@ export const api = {
 
   exportBatch: (project: SaraForgeProject, outDir: string) =>
     invoke<BatchExportSummary>("export_batch_cmd", { project, outDir }),
+
+  openFolderInExplorer: (path: string) =>
+    invoke<void>("open_folder_in_explorer", { path }),
 
   onExportProgress: (
     cb: (payload: { label: string; done: number; total: number }) => void

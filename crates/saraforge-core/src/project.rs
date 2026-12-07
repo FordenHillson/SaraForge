@@ -466,6 +466,11 @@ impl SaraForgeProject {
                 target.crisp_pixel = true;
             }
         }
+        if matches!(mode, CreationMode::Pixel | CreationMode::Vector) {
+            for target in &mut p.export_targets {
+                target.enabled = target.format == ExportFormatKind::Ttf;
+            }
+        }
         p
     }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getDict, type Locale } from "./i18n/useI18n";
 import { api, pickProjectOpen, pickProjectSave } from "./lib/tauriApi";
 import type { CoverageReport, SaraForgeProject } from "./types/project";
@@ -17,6 +17,7 @@ export function App() {
   const [project, setProject] = useState<SaraForgeProject | null>(null);
   const [coverage, setCoverage] = useState<CoverageReport | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const pendingFlushRef = useRef<(() => Promise<SaraForgeProject | null>) | null>(null);
 
   const dict = getDict(locale);
 
@@ -60,6 +61,20 @@ export function App() {
     };
   }, [project]);
 
+  const registerFlush = useCallback(
+    (fn: (() => Promise<SaraForgeProject | null>) | null) => {
+      pendingFlushRef.current = fn;
+    },
+    []
+  );
+
+  const handleSelectStep = useCallback(async (nextStep: number) => {
+    if (pendingFlushRef.current) {
+      await pendingFlushRef.current();
+    }
+    setActiveStep(nextStep);
+  }, []);
+
   const handleOpenProject = async () => {
     const path = await pickProjectOpen();
     if (!path) return;
@@ -74,10 +89,13 @@ export function App() {
 
   const handleSaveProject = async () => {
     if (!project) return;
-    const path = await pickProjectSave(project.family_name || "saraforge_project");
+    const latestProject = pendingFlushRef.current
+      ? (await pendingFlushRef.current()) || project
+      : project;
+    const path = await pickProjectSave(latestProject.family_name || "saraforge_project");
     if (!path) return;
     try {
-      await api.saveProject(project, path);
+      await api.saveProject(latestProject, path);
       notify(locale === "th" ? "บันทึกไฟล์โปรเจกต์แล้ว" : "Project saved.");
     } catch (e) {
       notify(String(e), "error");
@@ -101,7 +119,7 @@ export function App() {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
         activeStep={activeStep}
-        onSelectStep={setActiveStep}
+        onSelectStep={handleSelectStep}
         onOpenProject={handleOpenProject}
         onSaveProject={handleSaveProject}
       />
@@ -115,7 +133,7 @@ export function App() {
             coverage={coverage}
             onChange={setProject}
             onNotify={notify}
-            onGoStep={setActiveStep}
+            onGoStep={handleSelectStep}
           />
         )}
         {activeStep === 1 && (
@@ -126,6 +144,8 @@ export function App() {
             coverage={coverage}
             onChange={setProject}
             onNotify={notify}
+            onGoStep={handleSelectStep}
+            registerFlush={registerFlush}
           />
         )}
         {activeStep === 2 && (
@@ -133,20 +153,30 @@ export function App() {
             project={project}
             dict={dict}
             locale={locale}
+            coverage={coverage}
             onChange={setProject}
             onNotify={notify}
+            onGoStep={handleSelectStep}
           />
         )}
         {activeStep === 3 && (
-          <Step4GamePreview project={project} dict={dict} locale={locale} />
+          <Step4GamePreview
+            project={project}
+            dict={dict}
+            locale={locale}
+            coverage={coverage}
+            onGoStep={handleSelectStep}
+          />
         )}
         {activeStep === 4 && (
           <Step5Export
             project={project}
             dict={dict}
             locale={locale}
+            coverage={coverage}
             onChange={setProject}
             onNotify={notify}
+            onGoStep={handleSelectStep}
           />
         )}
       </main>

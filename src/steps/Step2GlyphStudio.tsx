@@ -3,6 +3,9 @@ import { readTextFile } from "@tauri-apps/plugin-fs";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
+  Check,
+  Download,
   Eraser,
   FolderInput,
   FlipHorizontal2,
@@ -16,6 +19,7 @@ import {
   Scissors,
   Sparkles,
   Trash2,
+  Wand2,
 } from "lucide-react";
 import { isImeComposing } from "../lib/modernDom";
 import { api, pickExportDirectory, pickGlyphImageOrSvg } from "../lib/tauriApi";
@@ -43,6 +47,8 @@ interface Step2GlyphStudioProps {
   coverage: CoverageReport | null;
   onChange: (p: SaraForgeProject) => void;
   onNotify: (msg: string, tone?: "info" | "error") => void;
+  onGoStep: (step: number) => void;
+  registerFlush: (fn: (() => Promise<SaraForgeProject | null>) | null) => void;
 }
 
 type StudioTab = "import" | "draw" | "anchor";
@@ -65,6 +71,8 @@ export function Step2GlyphStudio({
   coverage,
   onChange,
   onNotify,
+  onGoStep,
+  registerFlush,
 }: Step2GlyphStudioProps) {
   const [categoryFilter, setCategoryFilter] = useState<SlotCategory | "all">("thai_consonants");
   const [search, setSearch] = useState("");
@@ -79,7 +87,9 @@ export function Step2GlyphStudio({
   const [sysDialogMode, setSysDialogMode] = useState<"ghost" | "copy_glyph" | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
 
-  const [studioTab, setStudioTab] = useState<StudioTab>("import");
+  const [studioTab, setStudioTab] = useState<StudioTab>(
+    project.creation_mode === "hybrid" ? "import" : "draw"
+  );
   const [drawSubMode, setDrawSubMode] = useState<DrawSubMode>(
     project.creation_mode === "pixel" ? "pixel" : "vector"
   );
@@ -101,8 +111,30 @@ export function Step2GlyphStudio({
 
   const [comboPreview, setComboPreview] = useState<PreviewRenderResult | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [isPointerActive, setIsPointerActive] = useState(false);
   const [undoStack, setUndoStack] = useState<EditableGlyph[]>([]);
   const [dragActive, setDragActive] = useState(false);
+
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const glyphRef = useRef(glyph);
+  glyphRef.current = glyph;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const selectedCpRef = useRef(selectedCp);
+  selectedCpRef.current = selectedCp;
+  const manualWidthRef = useRef(false);
+
+  useEffect(() => {
+    if (project.creation_mode === "pixel") {
+      setDrawSubMode("pixel");
+      setStudioTab("draw");
+    } else if (project.creation_mode === "vector") {
+      setDrawSubMode("vector");
+      setStudioTab("draw");
+    }
+  }, [project.creation_mode]);
 
   // Dynamic canvas sizing via ResizeObserver
   const canvasWrapRef = useRef<HTMLDivElement>(null);
@@ -142,16 +174,19 @@ export function Step2GlyphStudio({
   useEffect(() => {
     let cancelled = false;
     setLoadedSource(null);
+    manualWidthRef.current = false;
     api
-      .getGlyphForEdit(project, selectedCp, ghostFontPath)
+      .getGlyphForEdit(projectRef.current, selectedCp, ghostFontPath)
       .then((payload) => {
         if (cancelled) return;
         const g = payload.glyph;
-        if (!g.pixel_bitmap && project.creation_mode === "pixel") {
+        if (!g.pixel_bitmap && projectRef.current.creation_mode === "pixel") {
           g.pixel_bitmap = {
-            width: project.pixel_grid.width,
-            height: project.pixel_grid.height,
-            cells: new Array(project.pixel_grid.width * project.pixel_grid.height).fill(false),
+            width: projectRef.current.pixel_grid.width,
+            height: projectRef.current.pixel_grid.height,
+            cells: new Array(
+              projectRef.current.pixel_grid.width * projectRef.current.pixel_grid.height
+            ).fill(false),
           };
         }
         setGlyph(g);
@@ -174,23 +209,26 @@ export function Step2GlyphStudio({
     return false;
   }, [glyph]);
 
-  // Refresh live Thai combination strip ONLY when the glyph actually has geometry
+  // Refresh live Thai combination strip immediately using current draft glyph
   useEffect(() => {
-    if (!glyphHasGeometry) {
+    if (!glyphHasGeometry || !glyph) {
       setComboPreview(null);
       return;
     }
     let cancelled = false;
-    api
-      .renderComboStrip(project, selectedCp)
-      .then((r) => {
-        if (!cancelled) setComboPreview(r);
-      })
-      .catch(() => {});
+    const timer = window.setTimeout(() => {
+      api
+        .renderComboStrip(projectRef.current, selectedCp, glyph)
+        .then((r) => {
+          if (!cancelled) setComboPreview(r);
+        })
+        .catch(() => {});
+    }, 140);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [project, selectedCp, glyphHasGeometry]);
+  }, [project, selectedCp, glyph, glyphHasGeometry]);
 
   // Re-trace live when user adjusts Fit Sliders after loading an image/SVG into current slot
   useEffect(() => {
@@ -539,12 +577,76 @@ export function Step2GlyphStudio({
     selectedSlotInfo,
   ]);
 
-  const commitGlyph = async (nextGlyph: EditableGlyph) => {
-    setGlyph(nextGlyph);
+  const commitGlyph = async (
+    nextGlyph: EditableGlyph,
+    opts?: { autoFit?: boolean; silent?: boolean }
+  ): Promise<SaraForgeProject | null> => {
+    const autoFit = opts?.autoFit ?? (!manualWidthRef.current && nextGlyph.origin === "pixel_drawn");
+    setSaving(true);
     try {
-      const updated = await api.saveGlyphEdit(project, nextGlyph);
+      const updated = await api.saveGlyphEdit(projectRef.current, nextGlyph, autoFit);
+      projectRef.current = updated;
       onChange(updated);
-      setDirty(false);
+      if (nextGlyph.codepoint === selectedCpRef.current) {
+        const persisted = updated.glyph_overrides[nextGlyph.codepoint];
+        if (persisted) {
+          setGlyph(persisted);
+        }
+        setDirty(false);
+      }
+      return updated;
+    } catch (e) {
+      onNotify(String(e), "error");
+      return null;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Zero-data-loss debounced auto-save after drawing/importing/adjusting stops
+  useEffect(() => {
+    if (!dirty || !glyph || isPointerActive) return;
+    const timer = window.setTimeout(() => {
+      void commitGlyph(glyph, {
+        autoFit: !manualWidthRef.current && glyph.origin === "pixel_drawn",
+        silent: true,
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [dirty, glyph, isPointerActive]);
+
+  // Register flush callback so App can auto-save before switching steps or saving .gfont.json
+  useEffect(() => {
+    registerFlush(async () => {
+      if (dirtyRef.current && glyphRef.current) {
+        return await commitGlyph(glyphRef.current, {
+          autoFit: !manualWidthRef.current && glyphRef.current.origin === "pixel_drawn",
+          silent: true,
+        });
+      }
+      return projectRef.current;
+    });
+    return () => registerFlush(null);
+  }, [registerFlush]);
+
+  const handleSelectSlot = async (cp: number) => {
+    if (cp === selectedCp) return;
+    if (dirtyRef.current && glyphRef.current) {
+      await commitGlyph(glyphRef.current, {
+        autoFit: !manualWidthRef.current && glyphRef.current.origin === "pixel_drawn",
+        silent: true,
+      });
+    }
+    setSelectedCp(cp);
+  };
+
+  const handleAutoFitWidth = async () => {
+    if (!glyph) return;
+    try {
+      const fitted = await api.autoFitGlyphWidth(projectRef.current, glyph);
+      manualWidthRef.current = false;
+      setGlyph(fitted);
+      setDirty(true);
     } catch (e) {
       onNotify(String(e), "error");
     }
@@ -706,6 +808,7 @@ export function Step2GlyphStudio({
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!glyph) return;
     if (studioTab === "import") return;
+    setIsPointerActive(true);
     pushUndo(structuredClone(glyph));
     e.currentTarget.setPointerCapture(e.pointerId);
     const [cx, cy] = getCanvasCoords(e);
@@ -794,6 +897,7 @@ export function Step2GlyphStudio({
 
   const handlePointerUp = () => {
     dragState.current = null;
+    setIsPointerActive(false);
   };
 
   const handleAddRect = () => {
@@ -863,7 +967,7 @@ export function Step2GlyphStudio({
       onChange({ ...project, custom_codepoints: [...project.custom_codepoints, parsed] });
     }
     setCategoryFilter("custom");
-    setSelectedCp(parsed);
+    void handleSelectSlot(parsed);
     setCustomHexInput("");
   };
 
@@ -935,7 +1039,9 @@ export function Step2GlyphStudio({
                 data-selected={selectedCp === slot.codepoint}
                 data-status={slot.status}
                 title={`${slot.codepoint_hex} — ${locale === "th" ? slot.label_th : slot.label_en}`}
-                onClick={() => setSelectedCp(slot.codepoint)}
+                onClick={() => {
+                  void handleSelectSlot(slot.codepoint);
+                }}
               >
                 <span className="slot-tag" aria-hidden="true" />
                 <span className="slot-char">{slot.display_char}</span>
@@ -1019,13 +1125,41 @@ export function Step2GlyphStudio({
 
               <button
                 type="button"
-                className="btn btn-blue btn-sm"
-                disabled={!glyph}
+                className="btn btn-sm"
+                disabled={!glyph || saving}
                 title={locale === "th" ? "บันทึกการเปลี่ยนแปลงช่องนี้ (Ctrl+S)" : "Save glyph (Ctrl+S)"}
-                onClick={() => glyph && commitGlyph(glyph)}
+                onClick={() => glyph && void commitGlyph(glyph)}
               >
-                <Save size={13} aria-hidden="true" />
-                <span>{dirty ? `${dict.actions.saveGlyph} *` : dict.actions.saveGlyph}</span>
+                {dirty ? <Save size={13} aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
+                <span>
+                  {saving
+                    ? locale === "th"
+                      ? "กำลังบันทึก…"
+                      : "Saving…"
+                    : dirty
+                    ? `${dict.actions.saveGlyph} *`
+                    : locale === "th"
+                    ? "บันทึกแล้ว"
+                    : "Saved"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onGoStep(3)}
+              >
+                <span>{locale === "th" ? "พรีวิว" : "Preview"}</span>
+                <ArrowRight size={13} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-blue btn-sm"
+                onClick={() => onGoStep(4)}
+              >
+                <Download size={13} aria-hidden="true" />
+                <span>{locale === "th" ? "ส่งออกไฟล์" : "Export"}</span>
               </button>
             </div>
           </div>
@@ -1173,6 +1307,7 @@ export function Step2GlyphStudio({
                         value={`${project.pixel_grid.width}x${project.pixel_grid.height}`}
                         onChange={(e) => {
                           const [w, h] = e.target.value.split("x").map(Number);
+                          if (glyph) pushUndo(structuredClone(glyph));
                           const nextGrid = {
                             width: w,
                             height: h,
@@ -1188,6 +1323,7 @@ export function Step2GlyphStudio({
                               ...glyph,
                               pixel_bitmap: { width: w, height: h, cells: new Array(w * h).fill(false) },
                             });
+                            setDirty(true);
                           }
                         }}
                       >
@@ -1425,23 +1561,37 @@ export function Step2GlyphStudio({
               {glyph && (
                 <div className="panel-subtle" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                   <div className="field">
-                    <label
-                      className="field-label"
-                      htmlFor="glyph-adv"
-                      title={
-                        locale === "th"
-                          ? "ระยะห่างก่อนขึ้นตัวอักษรถัดไป (สระ/วรรณยุกต์บนล่างควรเป็น 0)"
-                          : "Horizontal advance width before the next character (0 for Thai combining marks)"
-                      }
-                    >
-                      {dict.labels.advanceWidth}
-                    </label>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+                      <label
+                        className="field-label"
+                        htmlFor="glyph-adv"
+                        title={
+                          locale === "th"
+                            ? "ระยะห่างก่อนขึ้นตัวอักษรถัดไป (สระ/วรรณยุกต์บนล่างควรเป็น 0)"
+                            : "Horizontal advance width before the next character (0 for Thai combining marks)"
+                        }
+                      >
+                        {dict.labels.advanceWidth}
+                      </label>
+                      {!selectedSlotInfo?.is_combining && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ minBlockSize: "22px", padding: "2px 8px", fontSize: "11px" }}
+                          onClick={handleAutoFitWidth}
+                        >
+                          <Wand2 size={11} aria-hidden="true" />
+                          <span>{locale === "th" ? "พอดีตัว" : "Auto-fit"}</span>
+                        </button>
+                      )}
+                    </div>
                     <input
                       id="glyph-adv"
                       type="number"
                       className="input tnum"
                       value={glyph.advance_width}
                       onChange={(e) => {
+                        manualWidthRef.current = true;
                         setGlyph({ ...glyph, advance_width: Number(e.target.value) || 0 });
                         setDirty(true);
                       }}
@@ -1515,11 +1665,18 @@ export function Step2GlyphStudio({
                   ) : (
                     <span style={{ fontSize: "11.5px", color: "#a1a1aa", textAlign: "center" }}>
                       {locale === "th"
-                        ? "นำเข้าภาพหรือวาดช่องนี้ก่อน เพื่อดูตัวอย่างซ้อนสระ"
-                        : "Import or draw this glyph to preview Thai stacking"}
+                        ? "นำเข้าภาพหรือวาดช่องนี้ก่อน เพื่อดูตัวอย่าง"
+                        : "Import or draw this glyph to preview"}
                     </span>
                   )}
                 </div>
+                {comboPreview && coverage && coverage.thai_vowels_tones.covered === 0 && (
+                  <span style={{ fontSize: "11px", color: "var(--ink-secondary)" }}>
+                    {locale === "th"
+                      ? "วาด/นำเข้าสระ (ิ ี ุ ู ้) เพิ่มเติมเพื่อทดสอบการซ้อนสระ"
+                      : "Add Thai vowels/tones to preview character stacking."}
+                  </span>
+                )}
               </div>
 
               <div className="panel-subtle" style={{ display: "flex", flexDirection: "column", gap: "6px" }}>

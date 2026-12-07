@@ -16,8 +16,9 @@ use saraforge_core::font_io::{
     inspect_font_bytes, list_ttc_faces, read_font_bytes, FontFaceSummary, SystemFontItem,
 };
 use saraforge_core::glyph_convert::{
-    import_bulk_glyph_folder, import_svg_with_options, pixel_bitmap_to_contours, svg_to_contours,
-    trace_image_bytes_to_glyph, trace_image_bytes_with_options, TraceOptions,
+    compute_glyph_auto_advance, import_bulk_glyph_folder, import_svg_with_options,
+    pixel_bitmap_to_contours, svg_to_contours, trace_image_bytes_to_glyph,
+    trace_image_bytes_with_options, TraceOptions,
 };
 use saraforge_core::merge::{compile_project_ttf, CompiledFontOutput, FontSourceBytes};
 use saraforge_core::metrics::{
@@ -321,23 +322,63 @@ fn resolve_editable_glyph(
 pub fn save_glyph_edit(
     mut project: SaraForgeProject,
     mut glyph: EditableGlyph,
+    auto_fit_width: Option<bool>,
 ) -> SaraForgeProject {
-    if let Some(ref bm) = glyph.pixel_bitmap {
-        if !bm.is_empty() {
-            let (contours, adv, lsb) =
-                pixel_bitmap_to_contours(bm, &project.pixel_grid, project.units_per_em);
-            glyph.contours = contours;
-            if glyph.advance_width <= 0 && !is_combining_mark(glyph.codepoint) {
-                glyph.advance_width = adv;
-                glyph.lsb = lsb;
+    if glyph.origin == GlyphOrigin::PixelDrawn {
+        if let Some(ref bm) = glyph.pixel_bitmap {
+            if !bm.is_empty() {
+                let (contours, adv, lsb) =
+                    pixel_bitmap_to_contours(bm, &project.pixel_grid, project.units_per_em);
+                glyph.contours = contours;
+                if (auto_fit_width.unwrap_or(false) || glyph.advance_width <= 0)
+                    && !is_combining_mark(glyph.codepoint)
+                {
+                    glyph.advance_width = adv;
+                    glyph.lsb = lsb;
+                }
+            } else {
+                glyph.contours.clear();
             }
         }
     }
     if is_combining_mark(glyph.codepoint) {
         glyph.advance_width = 0;
     }
-    project.glyph_overrides.insert(glyph.codepoint, glyph);
+    let has_bitmap = glyph
+        .pixel_bitmap
+        .as_ref()
+        .map(|bm| !bm.is_empty())
+        .unwrap_or(false);
+    if glyph.contours.is_empty()
+        && !has_bitmap
+        && glyph.anchors.is_empty()
+        && glyph.codepoint != 0x0020
+    {
+        project.glyph_overrides.remove(&glyph.codepoint);
+    } else {
+        project.glyph_overrides.insert(glyph.codepoint, glyph);
+    }
     project
+}
+
+#[tauri::command]
+pub fn auto_fit_glyph_width_cmd(
+    project: SaraForgeProject,
+    mut glyph: EditableGlyph,
+) -> EditableGlyph {
+    if glyph.origin == GlyphOrigin::PixelDrawn {
+        if let Some(ref bm) = glyph.pixel_bitmap {
+            if !bm.is_empty() {
+                let (contours, _, _) =
+                    pixel_bitmap_to_contours(bm, &project.pixel_grid, project.units_per_em);
+                glyph.contours = contours;
+            }
+        }
+    }
+    let (adv, lsb) = compute_glyph_auto_advance(&glyph, &project.pixel_grid, project.units_per_em);
+    glyph.advance_width = adv;
+    glyph.lsb = lsb;
+    glyph
 }
 
 #[tauri::command]
@@ -605,17 +646,72 @@ pub fn render_preview_cmd(
 
 #[tauri::command]
 pub fn render_combo_strip_cmd(
-    project: SaraForgeProject,
+    mut project: SaraForgeProject,
     codepoint: u32,
+    draft_glyph: Option<EditableGlyph>,
     state: State<'_, AppState>,
 ) -> Result<PreviewRenderResult, String> {
+    if let Some(mut dg) = draft_glyph {
+        if dg.origin == GlyphOrigin::PixelDrawn {
+            if let Some(ref bm) = dg.pixel_bitmap {
+                if !bm.is_empty() {
+                    let (contours, adv, lsb) =
+                        pixel_bitmap_to_contours(bm, &project.pixel_grid, project.units_per_em);
+                    dg.contours = contours;
+                    if dg.advance_width <= 0 && !is_combining_mark(dg.codepoint) {
+                        dg.advance_width = adv;
+                        dg.lsb = lsb;
+                    }
+                } else {
+                    dg.contours.clear();
+                }
+            }
+        }
+        if is_combining_mark(dg.codepoint) {
+            dg.advance_width = 0;
+        }
+        project.glyph_overrides.insert(dg.codepoint, dg);
+    }
+
+    let (bytes, _) = state.compile_cached(&project)?;
+    let supported_cps = collect_supported_codepoints_from_bytes(&bytes, 0).unwrap_or_default();
+    let has_cp = |c: char| -> bool { supported_cps.contains(&(c as u32)) };
+
     let ch = char::from_u32(codepoint).unwrap_or('ก');
     let text = if is_combining_mark(codepoint) {
-        format!("ก{ch}  ป{ch}  ฟ{ch}  ญ{ch}  ฎ{ch}  น้ำ")
+        let mut parts = Vec::new();
+        for base in ['ก', 'ป', 'ฟ', 'ญ', 'ฎ'] {
+            if has_cp(base) {
+                parts.push(format!("{base}{ch}"));
+            }
+        }
+        if parts.is_empty() {
+            format!("{ch}")
+        } else {
+            parts.join("  ")
+        }
     } else {
-        format!("{ch}ิ  {ch}ี  {ch}ี่  {ch}ุ  {ch}ู  {ch}้")
+        let combos = [
+            ("\u{0E34}", vec!['\u{0E34}']),
+            ("\u{0E35}", vec!['\u{0E35}']),
+            ("\u{0E35}\u{0E48}", vec!['\u{0E35}', '\u{0E48}']),
+            ("\u{0E38}", vec!['\u{0E38}']),
+            ("\u{0E39}", vec!['\u{0E39}']),
+            ("\u{0E49}", vec!['\u{0E49}']),
+        ];
+        let mut parts = Vec::new();
+        for (suffix, marks) in combos {
+            if marks.into_iter().all(&has_cp) {
+                parts.push(format!("{ch}{suffix}"));
+            }
+        }
+        if parts.is_empty() {
+            format!("{ch}  {ch}{ch}{ch}")
+        } else {
+            parts.join("  ")
+        }
     };
-    let (bytes, _) = state.compile_cached(&project)?;
+
     render_font_preview(
         &bytes,
         &text,
@@ -672,4 +768,34 @@ pub fn export_batch_cmd(
 #[tauri::command]
 pub fn render_bytes_png_base64(bytes: Vec<u8>) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+#[tauri::command]
+pub fn open_folder_in_explorer(path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if !p.is_dir() {
+        return Err(format!("Folder not found: {path}"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open Finder: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open folder: {e}"))?;
+    }
+    Ok(())
 }

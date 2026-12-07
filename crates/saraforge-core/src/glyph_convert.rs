@@ -359,6 +359,8 @@ pub fn apply_glyph_transform(
     if (s - 1.0).abs() < 1e-4 && offset_x.abs() < 1e-4 && offset_y.abs() < 1e-4 {
         return;
     }
+    // Contours are transformed directly; clear stale unscaled bitmap so save cannot overwrite them.
+    glyph.pixel_bitmap = None;
     let mut min_x = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
     for c in &glyph.contours {
@@ -381,6 +383,40 @@ pub fn apply_glyph_transform(
     if !crate::thai::classes::is_combining_mark(glyph.codepoint) {
         glyph.advance_width = ((glyph.advance_width as f64) * s).round().max(120.0) as i32;
     }
+}
+
+/// Compute recommended `(advance_width, lsb)` fitted to the glyph's drawn pixels or contours.
+pub fn compute_glyph_auto_advance(
+    glyph: &EditableGlyph,
+    grid: &PixelGridConfig,
+    units_per_em: u16,
+) -> (i32, i32) {
+    if crate::thai::classes::is_combining_mark(glyph.codepoint) {
+        return (0, 0);
+    }
+    if glyph.origin == GlyphOrigin::PixelDrawn {
+        if let Some(ref bm) = glyph.pixel_bitmap {
+            if !bm.is_empty() {
+                let (_, adv, lsb) = pixel_bitmap_to_contours(bm, grid, units_per_em);
+                return (adv, lsb);
+            }
+        }
+    }
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    for c in &glyph.contours {
+        for p in &c.points {
+            min_x = min_x.min(p.x);
+            max_x = max_x.max(p.x);
+        }
+    }
+    if min_x.is_finite() {
+        let adv = ((max_x - min_x) + (units_per_em as f64 * 0.12))
+            .round()
+            .max(120.0) as i32;
+        return (adv, min_x.round() as i32);
+    }
+    ((units_per_em as f64 * 0.52).round() as i32, 40)
 }
 
 pub fn import_svg_with_options(

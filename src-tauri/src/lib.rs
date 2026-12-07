@@ -19,6 +19,7 @@ pub fn run() {
             commands::get_coverage_and_slots,
             commands::get_glyph_for_edit,
             commands::save_glyph_edit,
+            commands::auto_fit_glyph_width_cmd,
             commands::import_svg_glyph,
             commands::import_svg_glyph_options_cmd,
             commands::trace_png_glyph,
@@ -38,6 +39,7 @@ pub fn run() {
             commands::preview_atlas_cmd,
             commands::export_batch_cmd,
             commands::render_bytes_png_base64,
+            commands::open_folder_in_explorer,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SaraForge application");

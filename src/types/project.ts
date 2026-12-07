@@ -329,5 +329,6 @@ export interface ExportedFileEntry {
 export interface BatchExportSummary {
   output_dir: string;
   glyph_count: number;
+  visible_glyph_count?: number;
   files: ExportedFileEntry[];
 }

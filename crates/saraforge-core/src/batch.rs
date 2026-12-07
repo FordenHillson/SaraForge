@@ -19,6 +19,7 @@ pub struct ExportedFileEntry {
 pub struct BatchExportSummary {
     pub output_dir: String,
     pub glyph_count: usize,
+    pub visible_glyph_count: usize,
     pub files: Vec<ExportedFileEntry>,
 }
 
@@ -104,6 +105,7 @@ where
     Ok(BatchExportSummary {
         output_dir: out_dir.display().to_string(),
         glyph_count: compiled.glyph_count,
+        visible_glyph_count: compiled.visible_glyph_count,
         files,
     })
 }

@@ -1,15 +1,17 @@
 import type React from "react";
-import { useEffect, useState } from "react";
-import { ImagePlus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowRight, ImagePlus } from "lucide-react";
 import { api } from "../lib/tauriApi";
 import type { Dict, Locale } from "../i18n/useI18n";
-import type { SaraForgeProject } from "../types/project";
+import type { CoverageReport, SaraForgeProject } from "../types/project";
 import { PreviewPane } from "../components/PreviewPane";
 
 interface Step4GamePreviewProps {
   project: SaraForgeProject;
   dict: Dict;
   locale: Locale;
+  coverage: CoverageReport | null;
+  onGoStep: (step: number) => void;
 }
 
 const TORTURE_PRESETS = [
@@ -27,14 +29,61 @@ const TORTURE_PRESETS = [
   },
 ];
 
-export function Step4GamePreview({ project, dict, locale }: Step4GamePreviewProps) {
+export function Step4GamePreview({
+  project,
+  dict,
+  locale,
+  coverage,
+  onGoStep,
+}: Step4GamePreviewProps) {
   const [text, setText] = useState(TORTURE_PRESETS[0].text);
+  const [userEdited, setUserEdited] = useState(false);
   const [fontSize, setFontSize] = useState(32);
   const [backdrop, setBackdrop] = useState<"dark" | "light" | "checker">("dark");
   const [showGuides, setShowGuides] = useState(true);
   const [puaString, setPuaString] = useState("");
   const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
   const [overlayPreviewUrl, setOverlayPreviewUrl] = useState<string | null>(null);
+
+  const projectGlyphSample = useMemo(() => {
+    if (!coverage) return "";
+    const chars = coverage.slots.filter(
+      (s) =>
+        s.status !== "empty" &&
+        s.status !== "pua_auto" &&
+        s.codepoint !== 0x0020 &&
+        s.codepoint !== 0x200b &&
+        s.codepoint !== 0x200c &&
+        s.codepoint !== 0xfeff &&
+        !s.is_combining
+    );
+    if (chars.length === 0) return "";
+    if (chars.length === 1) {
+      const ch = chars[0].display_char;
+      return `${ch}  ${ch}${ch}${ch}`;
+    }
+    const list = chars.slice(0, 20).map((s) => s.display_char);
+    return `${list.join(" ")}  ${list.slice(0, 3).join("")}`;
+  }, [coverage]);
+
+  const readyCount = useMemo(() => {
+    if (!coverage) return 0;
+    return coverage.slots.filter(
+      (s) =>
+        s.status !== "empty" &&
+        s.status !== "pua_auto" &&
+        s.codepoint !== 0x0020 &&
+        s.codepoint !== 0x200b &&
+        s.codepoint !== 0x200c &&
+        s.codepoint !== 0xfeff
+    ).length;
+  }, [coverage]);
+
+  useEffect(() => {
+    if (!userEdited && readyCount > 0 && readyCount < 15 && projectGlyphSample) {
+      setText(projectGlyphSample);
+    }
+  }, [userEdited, readyCount, projectGlyphSample]);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,12 +120,29 @@ export function Step4GamePreview({ project, dict, locale }: Step4GamePreviewProp
       <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
           <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+            {projectGlyphSample && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-pressed={text === projectGlyphSample}
+                onClick={() => {
+                  setUserEdited(true);
+                  setText(projectGlyphSample);
+                }}
+              >
+                {locale === "th" ? "ตัวอักษรในโปรเจกต์นี้" : "Project Glyphs"}
+              </button>
+            )}
             {TORTURE_PRESETS.map((p) => (
               <button
                 key={p.label}
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setText(p.text)}
+                aria-pressed={text === p.text}
+                onClick={() => {
+                  setUserEdited(true);
+                  setText(p.text);
+                }}
               >
                 {p.label}
               </button>
@@ -120,6 +186,15 @@ export function Step4GamePreview({ project, dict, locale }: Step4GamePreviewProp
               <option value="light">{dict.labels.backdropLight}</option>
               <option value="checker">{dict.labels.backdropChecker}</option>
             </select>
+
+            <button
+              type="button"
+              className="btn btn-blue btn-sm"
+              onClick={() => onGoStep(4)}
+            >
+              <span>{locale === "th" ? "ถัดไป: ส่งออกไฟล์" : "Next: Export"}</span>
+              <ArrowRight size={13} aria-hidden="true" />
+            </button>
           </div>
         </div>
 
@@ -131,7 +206,10 @@ export function Step4GamePreview({ project, dict, locale }: Step4GamePreviewProp
             id="preview-text-input"
             className="textarea thai-text"
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setUserEdited(true);
+              setText(e.target.value);
+            }}
           />
         </div>
       </div>
