@@ -23,6 +23,7 @@ export function TemplateSheetDialog({
 }: TemplateSheetDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [group, setGroup] = useState<TemplateSheetGroup>("thai_consonants");
+  const [showGhostGlyph, setShowGhostGlyph] = useState(true);
   const [threshold, setThreshold] = useState(145);
   const [smoothness, setSmoothness] = useState(0.45);
   const [busy, setBusy] = useState(false);
@@ -51,9 +52,11 @@ export function TemplateSheetDialog({
     if (!outPath) return;
     setBusy(true);
     try {
-      await api.exportTemplateSheet(project, group, fmt, outPath);
+      await api.exportTemplateSheet(project, group, fmt, outPath, showGhostGlyph);
       onNotify(
-        locale === "th" ? `บันทึกแผ่นเทมเพลต ${fmt.toUpperCase()} แล้ว` : `Saved ${fmt.toUpperCase()} template sheet.`
+        locale === "th"
+          ? `บันทึกแผ่นเทมเพลต ${fmt.toUpperCase()} พร้อมป้ายชื่อทุกช่องแล้ว`
+          : `Saved ${fmt.toUpperCase()} template sheet with character labels.`
       );
     } catch (e) {
       onNotify(String(e), "error");
@@ -106,6 +109,12 @@ export function TemplateSheetDialog({
         </button>
       </div>
       <div className="dialog-body" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+        <p style={{ fontSize: "12.5px", color: "var(--ink-secondary)" }}>
+          {locale === "th"
+            ? "1) ดาวน์โหลดแผ่นเทมเพลต (มีชื่อตัวอักษร + รหัส Unicode ที่หัวช่องทุกช่อง)  2) วาดทับด้วยสีดำ/เข้ม  3) นำเข้ากลับมาตัดลงทุกช่องอัตโนมัติ"
+            : "1) Export labeled template sheet  2) Draw glyphs with dark ink  3) Import back to auto-slice into slots"}
+        </p>
+
         <div className="field">
           <label className="field-label" htmlFor="tpl-group">
             {locale === "th" ? "ชุดช่องในแผ่นเทมเพลต" : "Character Sheet Group"}
@@ -131,20 +140,35 @@ export function TemplateSheetDialog({
           </select>
         </div>
 
-        <div className="panel-subtle" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-          <button type="button" className="btn" disabled={busy} onClick={() => handleExport("png")}>
-            {locale === "th" ? "ดาวน์โหลดเทมเพลต .PNG (มีเส้นไกด์สีฟ้า)" : "Export .PNG Sheet"}
-          </button>
-          <button type="button" className="btn" disabled={busy} onClick={() => handleExport("svg")}>
-            {locale === "th" ? "ดาวน์โหลดเทมเพลต .SVG (พร้อมตัวอักษรไกด์)" : "Export .SVG Sheet"}
-          </button>
+        <div className="panel-subtle" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={showGhostGlyph}
+              onChange={(e) => setShowGhostGlyph(e.target.checked)}
+            />
+            <span>
+              {locale === "th"
+                ? "แสดงตัวอักษรไกด์สีฟ้าจางในกล่องวาด (ระบบตัดทิ้งอัตโนมัติตอนนำเข้า)"
+                : "Show faint cyan guide letters inside drawing boxes (ignored on import)"}
+            </span>
+          </label>
+
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <button type="button" className="btn" disabled={busy} onClick={() => handleExport("png")}>
+              {locale === "th" ? "ดาวน์โหลดเทมเพลต .PNG" : "Export .PNG Sheet"}
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => handleExport("svg")}>
+              {locale === "th" ? "ดาวน์โหลดเทมเพลต .SVG" : "Export .SVG Sheet"}
+            </button>
+          </div>
         </div>
 
         <div className="panel-subtle" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <div className="range-row">
             <div className="range-head">
               <label htmlFor="tpl-thresh">
-                {locale === "th" ? "Threshold ความเข้มหมึกตอนสแกน" : "Ink Trace Threshold"}
+                {locale === "th" ? "ความเข้มหมึกตอนสแกน (Threshold)" : "Ink Trace Threshold"}
               </label>
               <span className="range-val">{threshold}</span>
             </div>
@@ -178,8 +202,8 @@ export function TemplateSheetDialog({
 
           <button type="button" className="btn btn-blue" disabled={busy} onClick={handleImportPng}>
             {locale === "th"
-              ? "นำเข้าภาพ PNG ที่วาดเสร็จแล้ว & ตัดลงทุกช่องอัตโนมัติ"
-              : "Import Drawn .PNG & Auto-Slice Into Slots"}
+              ? "นำเข้าภาพที่วาดเสร็จแล้ว & ตัดลงทุกช่องอัตโนมัติ"
+              : "Import Drawn Sheet & Auto-Slice Into Slots"}
           </button>
         </div>
       </div>

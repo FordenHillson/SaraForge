@@ -5,7 +5,10 @@ use saraforge_core::atlas::sdf::export_sdf_files;
 use saraforge_core::batch::run_batch_export;
 use saraforge_core::coverage::compute_coverage_report;
 use saraforge_core::font_io::{collect_supported_codepoints, inspect_font_bytes, list_ttc_faces, read_font_bytes};
-use saraforge_core::glyph_convert::{pixel_bitmap_to_contours, svg_to_contours, trace_image_bytes_to_glyph};
+use saraforge_core::glyph_convert::{
+    import_bulk_glyph_folder, parse_codepoint_from_filename, pixel_bitmap_to_contours,
+    svg_to_contours, trace_image_bytes_to_glyph, trace_image_bytes_with_options, TraceOptions,
+};
 use saraforge_core::merge::{compile_project_ttf, FontSourceBytes};
 use saraforge_core::metrics::{analyze_safe_zone, apply_safe_zone_to_project, auto_match_thai_to_english};
 use saraforge_core::preview::{render_font_preview, PreviewRenderMode};
@@ -133,11 +136,34 @@ fn test_pixel_svg_and_template_roundtrip() {
     assert!(face.glyph_index('O').is_some());
     assert!(face.glyph_index('ก').is_some());
 
-    // Template Sheet SVG & PNG export + simulated drawing + auto-slice roundtrip
-    let svg_sheet = export_template_svg(TemplateSheetGroup::ThaiConsonants, &project);
+    // Template Sheet SVG & PNG export + label pixel check + ghost ignore check + auto-slice roundtrip
+    let svg_sheet = export_template_svg(TemplateSheetGroup::ThaiConsonants, &project, true);
     assert!(svg_sheet.contains("U+0E01"));
-    let (png_bytes, layout) = export_template_png(TemplateSheetGroup::ThaiConsonants, &project).unwrap();
+    let (png_bytes, layout) = export_template_png(TemplateSheetGroup::ThaiConsonants, &project, true).unwrap();
     let mut img = image::load_from_memory(&png_bytes).unwrap().to_rgba8();
+
+    // Untouched template (with dark header labels + cyan guides + cyan ghost letters) must yield 0 drawn cells!
+    let untouched_sliced = import_template_png(&png_bytes, TemplateSheetGroup::ThaiConsonants, &project, 150, 0.4).unwrap();
+    assert!(
+        untouched_sliced.is_empty(),
+        "Cyan guides & cyan ghost characters must be ignored on untouched template"
+    );
+
+    // Check that header bar of cell 0 contains dark label pixels when Windows Thai font is present
+    if Path::new(LEELAW_PATH).exists() {
+        let hx0 = layout.margin + 8;
+        let hy0 = layout.margin + 6;
+        let mut dark_header_px = 0usize;
+        for y in hy0..(layout.margin + layout.header_height - 4) {
+            for x in hx0..(hx0 + layout.cell_size - 16) {
+                let p = img.get_pixel(x, y);
+                if p.0[0] < 120 && p.0[1] < 120 && p.0[2] < 120 {
+                    dark_header_px += 1;
+                }
+            }
+        }
+        assert!(dark_header_px > 20, "Expected dark character header text pixels in template PNG");
+    }
 
     // Paint a dark black stroke inside cell 0 (U+0E01 ก)
     let _cell_w = layout.cell_size;
@@ -158,7 +184,7 @@ fn test_pixel_svg_and_template_roundtrip() {
         "Expected U+0E01 cell to be sliced and converted"
     );
 
-    // Also verify standalone PNG trace in Vector mode
+    // Standalone PNG trace with scale/offset + bulk folder filename matching
     let mut single_png = RgbaImage::from_pixel(64, 64, Rgba([255, 255, 255, 255]));
     for y in 16..48 {
         for x in 16..48 {
@@ -169,6 +195,37 @@ fn test_pixel_svg_and_template_roundtrip() {
     single_png.write_to(&mut Cursor::new(&mut sp_bytes), ImageFormat::Png).unwrap();
     let traced = trace_image_bytes_to_glyph(0x0E02, &sp_bytes, false, &grid, 1024, 150, 0.5).unwrap();
     assert!(!traced.contours.is_empty());
+
+    let traced_scaled = trace_image_bytes_with_options(
+        0x0E03,
+        &sp_bytes,
+        &grid,
+        1024,
+        &TraceOptions {
+            pixel_mode: false,
+            threshold: 150,
+            smoothness: 0.4,
+            scale: 1.25,
+            offset_x: 30.0,
+            offset_y: 20.0,
+        },
+    )
+    .unwrap();
+    assert!(!traced_scaled.contours.is_empty());
+
+    assert_eq!(parse_codepoint_from_filename("ก"), Some(0x0E01));
+    assert_eq!(parse_codepoint_from_filename("U+F702"), Some(0xF702));
+    assert_eq!(parse_codepoint_from_filename("0E1B_po_pla"), Some(0x0E1B));
+
+    let bulk_dir = std::env::temp_dir().join("saraforge_bulk_test");
+    let _ = std::fs::remove_dir_all(&bulk_dir);
+    std::fs::create_dir_all(&bulk_dir).unwrap();
+    std::fs::write(bulk_dir.join("ก.png"), &sp_bytes).unwrap();
+    std::fs::write(bulk_dir.join("U+0041.svg"), "<svg><path d=\"M 10 10 L 90 10 L 90 90 L 10 90 Z\"/></svg>").unwrap();
+    let (bulk_glyphs, bulk_labels) = import_bulk_glyph_folder(&bulk_dir, &project, &TraceOptions::default()).unwrap();
+    assert_eq!(bulk_glyphs.len(), 2);
+    assert_eq!(bulk_labels.len(), 2);
+    let _ = std::fs::remove_dir_all(&bulk_dir);
 }
 
 #[test]

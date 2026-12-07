@@ -19,6 +19,7 @@ import type {
   SaraForgeProject,
   SystemFontItem,
   TemplateSheetGroup,
+  TraceOptions,
 } from "../types/project";
 
 export const api = {
@@ -53,24 +54,56 @@ export const api = {
   saveGlyphEdit: (project: SaraForgeProject, glyph: EditableGlyph) =>
     invoke<SaraForgeProject>("save_glyph_edit", { project, glyph }),
 
-  importSvgGlyph: (project: SaraForgeProject, codepoint: number, svgContent: string) =>
-    invoke<EditableGlyph>("import_svg_glyph", { project, codepoint, svgContent }),
-
-  tracePngGlyph: (
+  importSvgGlyphOptions: (
     project: SaraForgeProject,
     codepoint: number,
-    pngPath: string,
-    pixelMode: boolean,
-    threshold: number,
-    smoothness: number
+    svgContent: string,
+    scale: number,
+    offsetX: number,
+    offsetY: number
   ) =>
-    invoke<EditableGlyph>("trace_png_glyph", {
+    invoke<EditableGlyph>("import_svg_glyph_options_cmd", {
       project,
       codepoint,
-      pngPath,
-      pixelMode,
-      threshold,
-      smoothness,
+      svgContent,
+      scale,
+      offsetX,
+      offsetY,
+    }),
+
+  traceImageGlyph: (
+    project: SaraForgeProject,
+    codepoint: number,
+    opts: TraceOptions,
+    imagePath: string | null,
+    imageBase64: string | null = null
+  ) =>
+    invoke<EditableGlyph>("trace_image_glyph_cmd", {
+      project,
+      codepoint,
+      imagePath,
+      imageBase64,
+      opts,
+    }),
+
+  importBulkFolder: (project: SaraForgeProject, dirPath: string, opts: TraceOptions) =>
+    invoke<[SaraForgeProject, number, string[]]>("import_bulk_folder_cmd", {
+      project,
+      dirPath,
+      opts,
+    }),
+
+  copySingleGlyphFromFont: (
+    project: SaraForgeProject,
+    codepoint: number,
+    fontPath: string,
+    faceIndex = 0
+  ) =>
+    invoke<EditableGlyph>("copy_single_glyph_from_font_cmd", {
+      project,
+      codepoint,
+      fontPath,
+      faceIndex,
     }),
 
   cloneStripTail: (glyph: EditableGlyph) =>
@@ -83,8 +116,16 @@ export const api = {
     project: SaraForgeProject,
     group: TemplateSheetGroup,
     format: "png" | "svg",
-    outPath: string
-  ) => invoke<string>("export_template_sheet_cmd", { project, group, format, outPath }),
+    outPath: string,
+    showGhostGlyph = true
+  ) =>
+    invoke<string>("export_template_sheet_cmd", {
+      project,
+      group,
+      format,
+      outPath,
+      showGhostGlyph,
+    }),
 
   importTemplateSheet: (
     project: SaraForgeProject,
@@ -153,10 +194,22 @@ export async function pickFontFile(): Promise<string | null> {
   return typeof res === "string" ? res : null;
 }
 
+export async function pickGlyphImageOrSvg(): Promise<string | null> {
+  const res = await open({
+    multiple: false,
+    filters: [
+      { name: "Images & SVG", extensions: ["png", "jpg", "jpeg", "webp", "svg"] },
+      { name: "PNG Image", extensions: ["png"] },
+      { name: "SVG Vector", extensions: ["svg"] },
+    ],
+  });
+  return typeof res === "string" ? res : null;
+}
+
 export async function pickImageFile(): Promise<string | null> {
   const res = await open({
     multiple: false,
-    filters: [{ name: "PNG Image", extensions: ["png"] }],
+    filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }],
   });
   return typeof res === "string" ? res : null;
 }

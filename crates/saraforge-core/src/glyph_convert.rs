@@ -1,14 +1,45 @@
 use kurbo::{BezPath, CubicBez, PathEl, Point, Shape};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::Path;
 
 use crate::error::{Result, SaraForgeError};
 use crate::project::{
     EditableGlyph, GlyphContour, GlyphOrigin, PathPoint, PixelBitmap, PixelGridConfig,
+    SaraForgeProject,
 };
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraceOptions {
+    pub pixel_mode: bool,
+    pub threshold: u8,
+    pub smoothness: f64,
+    #[serde(default = "default_scale")]
+    pub scale: f64,
+    #[serde(default)]
+    pub offset_x: f64,
+    #[serde(default)]
+    pub offset_y: f64,
+}
+
+fn default_scale() -> f64 {
+    1.0
+}
+
+impl Default for TraceOptions {
+    fn default() -> Self {
+        Self {
+            pixel_mode: false,
+            threshold: 145,
+            smoothness: 0.45,
+            scale: 1.0,
+            offset_x: 0.0,
+            offset_y: 0.0,
+        }
+    }
+}
+
 /// Convert a pixel bitmap into crisp 1:1 orthogonal TrueType contours with proper winding.
-/// Outer boundaries are oriented clockwise in Y-up coordinates (TrueType standard),
-/// and inner holes are oriented counter-clockwise.
 pub fn pixel_bitmap_to_contours(
     bitmap: &PixelBitmap,
     grid: &PixelGridConfig,
@@ -28,15 +59,6 @@ pub fn pixel_bitmap_to_contours(
         bitmap.cells[(gy * w + gx) as usize]
     };
 
-    // Build directed boundary edges in grid pixel coordinates (y=0 top, y=h bottom).
-    // In screen Y-down coords:
-    //   CW outer loop in Y-up === CCW in Y-down!
-    //   For a filled cell (x, y) spanning [x..x+1, y..y+1] in Y-down:
-    //   To walk CCW around the filled cell in Y-down (which is CW in Y-up):
-    //   - Top edge (if (x, y-1) empty):    (x+1, y) -> (x, y)
-    //   - Left edge (if (x-1, y) empty):   (x, y) -> (x, y+1)
-    //   - Bottom edge (if (x, y+1) empty): (x, y+1) -> (x+1, y+1)
-    //   - Right edge (if (x+1, y) empty):  (x+1, y+1) -> (x+1, y)
     let mut edges: HashMap<(i32, i32), Vec<(i32, i32)>> = HashMap::new();
     let mut min_col = w;
     let mut max_col = -1;
@@ -93,7 +115,6 @@ pub fn pixel_bitmap_to_contours(
                 edges.remove(&curr);
                 break;
             }
-            // Prefer straight or right-most turn in Y-down to avoid figure-8 crossing
             let pick_idx = if candidates.len() == 1 {
                 0
             } else {
@@ -125,7 +146,6 @@ pub fn pixel_bitmap_to_contours(
             curr = next;
         }
 
-        // Remove redundant start point if collinear
         if poly.len() >= 3 {
             let n = poly.len();
             let a = poly[n - 1];
@@ -163,7 +183,11 @@ pub fn pixel_bitmap_to_contours(
 }
 
 /// Convert SVG path `d` attribute (or `<svg>` markup containing `<path>` elements) into TrueType quadratic contours.
-pub fn svg_to_contours(svg_or_path: &str, units_per_em: u16, baseline_y: f64) -> Result<(Vec<GlyphContour>, i32)> {
+pub fn svg_to_contours(
+    svg_or_path: &str,
+    units_per_em: u16,
+    baseline_y: f64,
+) -> Result<(Vec<GlyphContour>, i32)> {
     let mut path_strings = Vec::new();
     let trimmed = svg_or_path.trim();
     if trimmed.contains("<svg") || trimmed.contains("<path") {
@@ -325,18 +349,99 @@ fn map_svg_pt(p: Point, min_x: f64, max_y: f64, scale: f64, pad_x: f64, baseline
     )
 }
 
-/// Trace a raster image (RGBA/grayscale) into either PixelBitmap or smooth VectorContours.
+pub fn apply_glyph_transform(
+    glyph: &mut EditableGlyph,
+    scale: f64,
+    offset_x: f64,
+    offset_y: f64,
+) {
+    let s = scale.clamp(0.1, 4.0);
+    if (s - 1.0).abs() < 1e-4 && offset_x.abs() < 1e-4 && offset_y.abs() < 1e-4 {
+        return;
+    }
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    for c in &glyph.contours {
+        for p in &c.points {
+            min_x = min_x.min(p.x);
+            max_x = max_x.max(p.x);
+        }
+    }
+    let pivot_x = if min_x.is_finite() {
+        (min_x + max_x) * 0.5
+    } else {
+        glyph.advance_width as f64 * 0.5
+    };
+    for c in &mut glyph.contours {
+        for p in &mut c.points {
+            p.x = (p.x - pivot_x) * s + pivot_x + offset_x;
+            p.y = p.y * s + offset_y;
+        }
+    }
+    if !crate::thai::classes::is_combining_mark(glyph.codepoint) {
+        glyph.advance_width = ((glyph.advance_width as f64) * s).round().max(120.0) as i32;
+    }
+}
+
+pub fn import_svg_with_options(
+    cp: u32,
+    svg_content: &str,
+    units_per_em: u16,
+    scale: f64,
+    offset_x: f64,
+    offset_y: f64,
+) -> Result<EditableGlyph> {
+    let (contours, adv) = svg_to_contours(svg_content, units_per_em, 0.0)?;
+    let mut g = EditableGlyph {
+        codepoint: cp,
+        advance_width: if crate::thai::classes::is_combining_mark(cp) {
+            0
+        } else {
+            adv
+        },
+        lsb: 40,
+        pixel_bitmap: None,
+        contours,
+        anchors: Vec::new(),
+        origin: GlyphOrigin::SvgImported,
+    };
+    apply_glyph_transform(&mut g, scale, offset_x, offset_y);
+    Ok(g)
+}
+
+/// Trace an image (PNG/JPG/WEBP) into either PixelBitmap or smooth VectorContours with scale & offset.
+pub fn trace_image_bytes_with_options(
+    cp: u32,
+    image_bytes: &[u8],
+    grid: &PixelGridConfig,
+    units_per_em: u16,
+    opts: &TraceOptions,
+) -> Result<EditableGlyph> {
+    let mut g = trace_image_bytes_to_glyph(
+        cp,
+        image_bytes,
+        opts.pixel_mode,
+        grid,
+        units_per_em,
+        opts.threshold,
+        opts.smoothness,
+    )?;
+    apply_glyph_transform(&mut g, opts.scale, opts.offset_x, opts.offset_y);
+    Ok(g)
+}
+
+/// Trace a raster image (PNG/JPG/WEBP) into either PixelBitmap or smooth VectorContours.
 pub fn trace_image_bytes_to_glyph(
     cp: u32,
-    png_bytes: &[u8],
+    image_bytes: &[u8],
     pixel_mode: bool,
     grid: &PixelGridConfig,
     units_per_em: u16,
     threshold: u8,
     smoothness: f64,
 ) -> Result<EditableGlyph> {
-    let img = image::load_from_memory(png_bytes)
-        .map_err(|e| SaraForgeError::Convert(format!("Could not decode PNG image: {e}")))?
+    let img = image::load_from_memory(image_bytes)
+        .map_err(|e| SaraForgeError::Convert(format!("Could not decode image: {e}")))?
         .to_rgba8();
     trace_rgba_to_glyph(
         cp,
@@ -376,8 +481,8 @@ pub fn trace_rgba_to_glyph(
         if a < 32 {
             return false;
         }
-        // Ignore template guide cyan/light blue ink (high B & G, low R) if saturated cyan
-        if b > 180 && g > 160 && r < 120 {
+        // Ignore template cyan guides & cyan ghost characters (high B & G, lower R)
+        if b > 180 && g > 155 && r < 145 {
             return false;
         }
         let luma = (r * 299 + g * 587 + b * 114) / 1000;
@@ -416,7 +521,11 @@ pub fn trace_rgba_to_glyph(
         let (contours, adv, lsb) = pixel_bitmap_to_contours(&bitmap, grid, units_per_em);
         return Ok(EditableGlyph {
             codepoint: cp,
-            advance_width: adv,
+            advance_width: if crate::thai::classes::is_combining_mark(cp) {
+                0
+            } else {
+                adv
+            },
             lsb,
             pixel_bitmap: Some(bitmap),
             contours,
@@ -425,17 +534,12 @@ pub fn trace_rgba_to_glyph(
         });
     }
 
-    // Vector mode: build binary mask and trace boundaries via pixel-contour extraction + RDP + quadratic smoothing.
     let mut mask = vec![false; (w * h) as usize];
-    let mut min_x = w;
-    let mut max_x = 0u32;
     let mut any = false;
     for y in 0..h {
         for x in 0..w {
             if is_ink(x, y) {
                 mask[(y * w + x) as usize] = true;
-                min_x = min_x.min(x);
-                max_x = max_x.max(x);
                 any = true;
             }
         }
@@ -444,7 +548,11 @@ pub fn trace_rgba_to_glyph(
     if !any {
         return Ok(EditableGlyph {
             codepoint: cp,
-            advance_width: (units_per_em as f64 * 0.4).round() as i32,
+            advance_width: if crate::thai::classes::is_combining_mark(cp) {
+                0
+            } else {
+                (units_per_em as f64 * 0.4).round() as i32
+            },
             lsb: 0,
             pixel_bitmap: None,
             contours: Vec::new(),
@@ -456,7 +564,8 @@ pub fn trace_rgba_to_glyph(
     let raw_grid = PixelGridConfig {
         width: w,
         height: h,
-        baseline_row: (h as f64 * (grid.baseline_row as f64 / grid.height.max(1) as f64)).round() as u32,
+        baseline_row: (h as f64 * (grid.baseline_row as f64 / grid.height.max(1) as f64)).round()
+            as u32,
         consonant_top_row: 0,
         upper_vowel_row: 0,
         tone_row: 0,
@@ -469,7 +578,6 @@ pub fn trace_rgba_to_glyph(
     };
     let (mut contours, adv, lsb) = pixel_bitmap_to_contours(&bitmap, &raw_grid, units_per_em);
 
-    // Apply Ramer-Douglas-Peucker simplification & Chaikin/quadratic curve smoothing
     let eps = 1.5 + smoothness.clamp(0.0, 1.0) * 14.0;
     for contour in &mut contours {
         let pts: Vec<(f64, f64)> = contour.points.iter().map(|p| (p.x, p.y)).collect();
@@ -494,13 +602,124 @@ pub fn trace_rgba_to_glyph(
 
     Ok(EditableGlyph {
         codepoint: cp,
-        advance_width: adv,
+        advance_width: if crate::thai::classes::is_combining_mark(cp) {
+            0
+        } else {
+            adv
+        },
         lsb,
         pixel_bitmap: None,
         contours,
         anchors: Vec::new(),
         origin: GlyphOrigin::TracedPng,
     })
+}
+
+/// Parse a Unicode codepoint from a filename stem such as `ก`, `A`, `0E01`, `U+0E01`, `0xF701`, or `uni0E01`.
+pub fn parse_codepoint_from_filename(stem: &str) -> Option<u32> {
+    let trimmed = stem.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut chars = trimmed.chars();
+    if let (Some(first), None) = (chars.next(), chars.next()) {
+        return Some(first as u32);
+    }
+
+    let cleaned = trimmed
+        .strip_prefix("U+")
+        .or_else(|| trimmed.strip_prefix("u+"))
+        .or_else(|| trimmed.strip_prefix("0x"))
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .or_else(|| trimmed.strip_prefix("uni"))
+        .or_else(|| trimmed.strip_prefix("UNI"))
+        .unwrap_or(trimmed);
+
+    if cleaned.len() >= 4 && cleaned.len() <= 6 && cleaned.chars().all(|c| c.is_ascii_hexdigit()) {
+        if let Ok(cp) = u32::from_str_radix(cleaned, 16) {
+            if char::from_u32(cp).is_some() {
+                return Some(cp);
+            }
+        }
+    }
+
+    // Also allow prefix like `0E01_ko_kai` or `U+0E01-ก`
+    if let Some(tok) = trimmed.split(['_', '-', ' ']).next() {
+        if tok != trimmed {
+            return parse_codepoint_from_filename(tok);
+        }
+    }
+
+    None
+}
+
+/// Import all matching `.png`, `.jpg`, `.jpeg`, `.webp`, and `.svg` files in `dir` into EditableGlyphs.
+pub fn import_bulk_glyph_folder(
+    dir: &Path,
+    project: &SaraForgeProject,
+    opts: &TraceOptions,
+) -> Result<(Vec<EditableGlyph>, Vec<String>)> {
+    let entries = std::fs::read_dir(dir).map_err(|e| SaraForgeError::Io {
+        path: dir.display().to_string(),
+        source: e,
+    })?;
+
+    let mut glyphs = Vec::new();
+    let mut labels = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        let ext_low = ext.to_ascii_lowercase();
+        if !matches!(ext_low.as_str(), "png" | "jpg" | "jpeg" | "webp" | "svg") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(cp) = parse_codepoint_from_filename(stem) else {
+            continue;
+        };
+
+        if ext_low == "svg" {
+            let content = std::fs::read_to_string(&path).map_err(|e| SaraForgeError::Io {
+                path: path.display().to_string(),
+                source: e,
+            })?;
+            let g = import_svg_with_options(
+                cp,
+                &content,
+                project.units_per_em,
+                opts.scale,
+                opts.offset_x,
+                opts.offset_y,
+            )?;
+            glyphs.push(g);
+        } else {
+            let bytes = std::fs::read(&path).map_err(|e| SaraForgeError::Io {
+                path: path.display().to_string(),
+                source: e,
+            })?;
+            let g = trace_image_bytes_with_options(
+                cp,
+                &bytes,
+                &project.pixel_grid,
+                project.units_per_em,
+                opts,
+            )?;
+            glyphs.push(g);
+        }
+
+        let ch = char::from_u32(cp).map(|c| c.to_string()).unwrap_or_default();
+        labels.push(format!("{ch} (U+{cp:04X})"));
+    }
+
+    Ok((glyphs, labels))
 }
 
 fn rdp_closed(pts: &[(f64, f64)], eps: f64) -> Vec<(f64, f64)> {
@@ -679,8 +898,8 @@ fn point_in_contour(pt: (f64, f64), c: &GlyphContour) -> bool {
         let yi = pts[i].y;
         let xj = pts[j].x;
         let yj = pts[j].y;
-        let intersect =
-            ((yi > pt.1) != (yj > pt.1)) && (pt.0 < (xj - xi) * (pt.1 - yi) / (yj - yi + 1e-12) + xi);
+        let intersect = ((yi > pt.1) != (yj > pt.1))
+            && (pt.0 < (xj - xi) * (pt.1 - yi) / (yj - yi + 1e-12) + xi);
         if intersect {
             inside = !inside;
         }

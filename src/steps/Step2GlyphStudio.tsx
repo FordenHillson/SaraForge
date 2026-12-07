@@ -1,11 +1,13 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { readTextFile } from "@tauri-apps/plugin-fs";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Eraser,
-  FileCode2,
+  FolderInput,
   FlipHorizontal2,
-  Grid3X3,
   ImagePlus,
+  Languages,
   PaintBucket,
   PenTool,
   Pin,
@@ -16,8 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { isImeComposing } from "../lib/modernDom";
-import { api, pickImageFile, pickSvgFile } from "../lib/tauriApi";
-import { readTextFile } from "@tauri-apps/plugin-fs";
+import { api, pickExportDirectory, pickGlyphImageOrSvg } from "../lib/tauriApi";
 import type { Dict, Locale } from "../i18n/useI18n";
 import type {
   CharacterSlotInfo,
@@ -30,6 +31,7 @@ import type {
   SaraForgeProject,
   SlotCategory,
   SystemFontItem,
+  TraceOptions,
 } from "../types/project";
 import { SystemFontDialog } from "../components/SystemFontDialog";
 import { TemplateSheetDialog } from "../components/TemplateSheetDialog";
@@ -43,11 +45,18 @@ interface Step2GlyphStudioProps {
   onNotify: (msg: string, tone?: "info" | "error") => void;
 }
 
-type EditorToolMode = "pixel" | "vector" | "anchor";
+type StudioTab = "import" | "draw" | "anchor";
+type DrawSubMode = "pixel" | "vector";
 type PixelTool = "brush" | "eraser" | "fill";
 type VectorTool = "move" | "pen";
+type ZoomMode = "fit" | "75" | "100" | "125";
 
-const CANVAS_PX = 440;
+interface LoadedImageSource {
+  kind: "raster" | "svg";
+  path: string | null;
+  base64: string | null;
+  svgText: string | null;
+}
 
 export function Step2GlyphStudio({
   project,
@@ -66,21 +75,62 @@ export function Step2GlyphStudio({
   const [ghostGlyph, setGhostGlyph] = useState<EditableGlyph | null>(null);
   const [ghostFontPath, setGhostFontPath] = useState<string | null>(null);
   const [showGhost, setShowGhost] = useState(true);
-  const [ghostSysOpen, setGhostSysOpen] = useState(false);
+  const [ghostOpacity, setGhostOpacity] = useState(0.18);
+  const [sysDialogMode, setSysDialogMode] = useState<"ghost" | "copy_glyph" | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
 
-  const [toolMode, setToolMode] = useState<EditorToolMode>(
+  const [studioTab, setStudioTab] = useState<StudioTab>("import");
+  const [drawSubMode, setDrawSubMode] = useState<DrawSubMode>(
     project.creation_mode === "pixel" ? "pixel" : "vector"
   );
   const [pixelTool, setPixelTool] = useState<PixelTool>("brush");
   const [vectorTool, setVectorTool] = useState<VectorTool>("move");
   const [activeContourIdx, setActiveContourIdx] = useState<number>(0);
   const [activeAnchorName, setActiveAnchorName] = useState<string>("top");
+
+  // Per-glyph Import & Live Fit state
+  const [loadedSource, setLoadedSource] = useState<LoadedImageSource | null>(null);
+  const [traceOpts, setTraceOpts] = useState<TraceOptions>({
+    pixel_mode: project.creation_mode === "pixel",
+    threshold: 145,
+    smoothness: 0.45,
+    scale: 1.0,
+    offset_x: 0,
+    offset_y: 0,
+  });
+
   const [comboPreview, setComboPreview] = useState<PreviewRenderResult | null>(null);
   const [dirty, setDirty] = useState(false);
   const [undoStack, setUndoStack] = useState<EditableGlyph[]>([]);
+  const [dragActive, setDragActive] = useState(false);
 
+  // Dynamic canvas sizing via ResizeObserver
+  const canvasWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [wrapSize, setWrapSize] = useState<{ w: number; h: number }>({ w: 520, h: 520 });
+  const [zoomMode, setZoomMode] = useState<ZoomMode>("fit");
+
+  const canvasPx = useMemo(() => {
+    const avail = Math.max(360, Math.min(wrapSize.w - 28, wrapSize.h - 28));
+    if (zoomMode === "fit") return Math.min(720, Math.round(avail));
+    if (zoomMode === "75") return 380;
+    if (zoomMode === "100") return 480;
+    return 620;
+  }, [wrapSize, zoomMode]);
+
+  useEffect(() => {
+    const el = canvasWrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (r && r.width > 0 && r.height > 0) {
+        setWrapSize({ w: r.width, h: r.height });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const dragState = useRef<
     | { kind: "pixel"; paint: boolean }
     | { kind: "point"; cIdx: number; pIdx: number }
@@ -91,6 +141,7 @@ export function Step2GlyphStudio({
   // Load selected glyph + optional ghost reference
   useEffect(() => {
     let cancelled = false;
+    setLoadedSource(null);
     api
       .getGlyphForEdit(project, selectedCp, ghostFontPath)
       .then((payload) => {
@@ -116,8 +167,19 @@ export function Step2GlyphStudio({
     };
   }, [selectedCp, ghostFontPath, project.sources.base_font, project.sources.thai_font]);
 
-  // Refresh live Thai combination strip whenever project or selectedCp updates
+  const glyphHasGeometry = useMemo(() => {
+    if (!glyph) return false;
+    if (glyph.contours.length > 0) return true;
+    if (glyph.pixel_bitmap && glyph.pixel_bitmap.cells.some(Boolean)) return true;
+    return false;
+  }, [glyph]);
+
+  // Refresh live Thai combination strip ONLY when the glyph actually has geometry
   useEffect(() => {
+    if (!glyphHasGeometry) {
+      setComboPreview(null);
+      return;
+    }
     let cancelled = false;
     api
       .renderComboStrip(project, selectedCp)
@@ -128,7 +190,102 @@ export function Step2GlyphStudio({
     return () => {
       cancelled = true;
     };
-  }, [project, selectedCp]);
+  }, [project, selectedCp, glyphHasGeometry]);
+
+  // Re-trace live when user adjusts Fit Sliders after loading an image/SVG into current slot
+  useEffect(() => {
+    if (!loadedSource) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        let nextGlyph: EditableGlyph;
+        if (loadedSource.kind === "svg" && loadedSource.svgText) {
+          nextGlyph = await api.importSvgGlyphOptions(
+            project,
+            selectedCp,
+            loadedSource.svgText,
+            traceOpts.scale,
+            traceOpts.offset_x,
+            traceOpts.offset_y
+          );
+        } else {
+          nextGlyph = await api.traceImageGlyph(
+            project,
+            selectedCp,
+            traceOpts,
+            loadedSource.path,
+            loadedSource.base64
+          );
+        }
+        if (!cancelled) {
+          setGlyph(nextGlyph);
+          setDirty(true);
+        }
+      } catch (e) {
+        if (!cancelled) onNotify(String(e), "error");
+      }
+    }, 90);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [loadedSource, traceOpts]);
+
+  // Tauri native drag-and-drop image/SVG onto current glyph slot
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    getCurrentWebview()
+      .onDragDropEvent(async (event) => {
+        if (event.payload.type === "enter" || event.payload.type === "over") {
+          setDragActive(true);
+          return;
+        }
+        setDragActive(false);
+        if (event.payload.type !== "drop") return;
+        const imgPath = event.payload.paths.find((p) => /\.(png|jpe?g|webp|svg)$/i.test(p));
+        if (imgPath) {
+          await loadGlyphFromPath(imgPath);
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [selectedCp, project, traceOpts]);
+
+  // Clipboard Ctrl+V image paste into current glyph slot
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith("image/")) {
+          const blob = item.getAsFile();
+          if (!blob) continue;
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === "string") {
+              setStudioTab("import");
+              setLoadedSource({
+                kind: "raster",
+                path: null,
+                base64: reader.result,
+                svgText: null,
+              });
+            }
+          };
+          reader.readAsDataURL(blob);
+          e.preventDefault();
+          break;
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
 
   const slots: CharacterSlotInfo[] = coverage?.slots || [];
   const filteredSlots = useMemo(() => {
@@ -158,12 +315,18 @@ export function Step2GlyphStudio({
     [slots, selectedCp]
   );
 
+  // Only show Strip Tail action when viewing ญ, ฐ, or their PUA variants
+  const isRemovableTailSlot = useMemo(() => {
+    const pb = project.thai_fix.pua_base;
+    return selectedCp === 0x0e0d || selectedCp === 0x0e10 || selectedCp === pb || selectedCp === pb + 0x0f;
+  }, [selectedCp, project.thai_fix.pua_base]);
+
   // Coordinate transforms between Font Units and Canvas Pixels
   const upem = project.units_per_em || 1000;
-  const padPx = 44;
-  const drawSpan = CANVAS_PX - padPx * 2;
+  const padPx = Math.round(canvasPx * 0.1);
+  const drawSpan = canvasPx - padPx * 2;
   const fontScale = drawSpan / upem;
-  const baselineCanvasY = CANVAS_PX - padPx - upem * 0.22 * fontScale;
+  const baselineCanvasY = canvasPx - padPx - upem * 0.22 * fontScale;
 
   const fontToCanvas = (fx: number, fy: number): [number, number] => [
     padPx + fx * fontScale,
@@ -174,7 +337,7 @@ export function Step2GlyphStudio({
     (baselineCanvasY - cy) / fontScale,
   ];
 
-  // Draw Canvas
+  // Draw Canvas + Aligned Ghost Reference
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !glyph) return;
@@ -186,24 +349,27 @@ export function Step2GlyphStudio({
       (!document.documentElement.dataset.theme &&
         window.matchMedia("(prefers-color-scheme: dark)").matches);
 
-    ctx.clearRect(0, 0, CANVAS_PX, CANVAS_PX);
+    ctx.clearRect(0, 0, canvasPx, canvasPx);
     ctx.fillStyle = isDark ? "#111113" : "#ffffff";
-    ctx.fillRect(0, 0, CANVAS_PX, CANVAS_PX);
+    ctx.fillRect(0, 0, canvasPx, canvasPx);
 
-    // 5 Thai guide lines (Tone / Upper Vowel / Consonant Top / Baseline / Descender)
     const gh = Math.max(1, project.pixel_grid.height);
-    const gridToFontY = (row: number) =>
-      ((project.pixel_grid.baseline_row - row) / gh) * upem;
+    const gw = Math.max(1, project.pixel_grid.width);
+    const gridToFontY = (row: number) => ((project.pixel_grid.baseline_row - row) / gh) * upem;
+    const isPixelView = studioTab === "draw" && drawSubMode === "pixel";
+
+    const activeBoxWidthUnits = isPixelView ? (gw / gh) * upem : upem * 0.72;
+    const targetCapUnits = Math.max(100, gridToFontY(project.pixel_grid.consonant_top_row));
 
     const guides: Array<{ label: string; fy: number; color: string; dash: number[] }> = [
       { label: "Tone", fy: gridToFontY(project.pixel_grid.tone_row), color: "#de1d8d", dash: [4, 4] },
       { label: "Vowel+", fy: gridToFontY(project.pixel_grid.upper_vowel_row), color: "#de1d8d", dash: [2, 4] },
-      { label: "ก Cap", fy: gridToFontY(project.pixel_grid.consonant_top_row), color: isDark ? "#3f3f46" : "#d4d4d8", dash: [] },
+      { label: "ก Cap", fy: targetCapUnits, color: isDark ? "#3f3f46" : "#d4d4d8", dash: [] },
       { label: "Base", fy: 0, color: "#0a72ef", dash: [] },
       { label: "Vowel-", fy: gridToFontY(project.pixel_grid.descender_row), color: "#de1d8d", dash: [4, 4] },
     ];
 
-    ctx.font = "10px Geist Mono, monospace";
+    ctx.font = "11px Geist Mono, monospace";
     for (const g of guides) {
       const [, cy] = fontToCanvas(0, g.fy);
       ctx.save();
@@ -212,10 +378,10 @@ export function Step2GlyphStudio({
       ctx.setLineDash(g.dash);
       ctx.beginPath();
       ctx.moveTo(0, Math.round(cy) + 0.5);
-      ctx.lineTo(CANVAS_PX, Math.round(cy) + 0.5);
+      ctx.lineTo(canvasPx, Math.round(cy) + 0.5);
       ctx.stroke();
       ctx.fillStyle = g.color;
-      ctx.fillText(g.label, 6, cy - 3);
+      ctx.fillText(g.label, 8, cy - 4);
       ctx.restore();
     }
 
@@ -226,42 +392,67 @@ export function Step2GlyphStudio({
     ctx.strokeStyle = isDark ? "rgba(255,255,255,0.16)" : "rgba(0,0,0,0.14)";
     ctx.beginPath();
     ctx.moveTo(x0, 0);
-    ctx.lineTo(x0, CANVAS_PX);
+    ctx.lineTo(x0, canvasPx);
     ctx.moveTo(advX, 0);
-    ctx.lineTo(advX, CANVAS_PX);
+    ctx.lineTo(advX, canvasPx);
     ctx.stroke();
     ctx.restore();
 
-    // Ghost Overlay (either selected ghost font contours OR translucent Unicode reference char)
-    if (showGhost) {
+    // Aligned Ghost Reference Overlay (ALWAYS centered inside active drawing box!)
+    if (showGhost && ghostOpacity > 0) {
       if (ghostGlyph && ghostGlyph.contours.length > 0) {
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const c of ghostGlyph.contours) {
+          for (const p of c.points) {
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
+          }
+        }
+        const ghostW = Number.isFinite(minX) ? Math.max(1, maxX - minX) : activeBoxWidthUnits * 0.5;
+        const ghostH = Number.isFinite(minY) ? Math.max(1, maxY - minY) : targetCapUnits;
+        const fitScale =
+          isPixelView && !selectedSlotInfo?.is_combining
+            ? Math.min((activeBoxWidthUnits * 0.8) / ghostW, targetCapUnits / ghostH)
+            : 1.0;
+        const shiftX = Number.isFinite(minX)
+          ? activeBoxWidthUnits * 0.5 - ((minX + maxX) * 0.5) * fitScale
+          : activeBoxWidthUnits * 0.25;
+
         ctx.save();
-        ctx.fillStyle = isDark ? "rgba(10, 114, 239, 0.16)" : "rgba(10, 114, 239, 0.13)";
-        drawContoursPath(ctx, ghostGlyph.contours, fontToCanvas);
-        ctx.fill();
+        ctx.fillStyle = `rgba(10, 114, 239, ${ghostOpacity.toFixed(2)})`;
+        drawContoursPath(ctx, ghostGlyph.contours, (fx, fy) =>
+          fontToCanvas(fx * fitScale + shiftX, fy * fitScale)
+        );
+        ctx.fill("nonzero");
         ctx.restore();
       } else if (selectedSlotInfo) {
         ctx.save();
-        ctx.fillStyle = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.07)";
-        const pxSize = Math.round(upem * 0.68 * fontScale);
+        ctx.fillStyle = isDark
+          ? `rgba(255, 255, 255, ${ghostOpacity.toFixed(2)})`
+          : `rgba(23, 23, 23, ${ghostOpacity.toFixed(2)})`;
+        const pxSize = Math.round(targetCapUnits * 1.48 * fontScale);
         ctx.font = `${pxSize}px "IBM Plex Sans Thai", sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "alphabetic";
-        const [gx, gy] = fontToCanvas(glyph.advance_width * 0.5 || upem * 0.28, 0);
-        ctx.fillText(selectedSlotInfo.display_char, gx, gy);
+        const [gx, gy] = fontToCanvas(activeBoxWidthUnits * 0.5, 0);
+        const text = selectedSlotInfo.is_combining
+          ? `อ${selectedSlotInfo.display_char}`
+          : selectedSlotInfo.display_char;
+        ctx.fillText(text, gx, gy);
         ctx.restore();
       }
     }
 
     // Pixel Grid Rendering
-    if (toolMode === "pixel") {
+    if (isPixelView) {
       const bm: PixelBitmap = glyph.pixel_bitmap || {
-        width: project.pixel_grid.width,
-        height: project.pixel_grid.height,
-        cells: new Array(project.pixel_grid.width * project.pixel_grid.height).fill(false),
+        width: gw,
+        height: gh,
+        cells: new Array(gw * gh).fill(false),
       };
-      const cellFontSize = upem / gh;
-      const cellPx = cellFontSize * fontScale;
+      const cellPx = (upem / gh) * fontScale;
       const gridLeft = padPx;
       const gridTop = baselineCanvasY - project.pixel_grid.baseline_row * cellPx;
 
@@ -279,21 +470,20 @@ export function Step2GlyphStudio({
         }
       }
     } else {
-      // Vector Contours Fill + Stroke + Control Points
       if (glyph.contours.length > 0) {
         ctx.save();
-        ctx.fillStyle = isDark ? "rgba(237, 237, 237, 0.84)" : "rgba(23, 23, 23, 0.84)";
+        ctx.fillStyle = isDark ? "rgba(237, 237, 237, 0.88)" : "rgba(23, 23, 23, 0.88)";
         drawContoursPath(ctx, glyph.contours, fontToCanvas);
         ctx.fill("nonzero");
         ctx.strokeStyle = "#0a72ef";
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.25;
         ctx.stroke();
         ctx.restore();
       }
 
-      if (toolMode === "vector") {
+      if (studioTab === "draw" && drawSubMode === "vector") {
         glyph.contours.forEach((contour, cIdx) => {
-          contour.points.forEach((pt, pIdx) => {
+          contour.points.forEach((pt) => {
             const [cx, cy] = fontToCanvas(pt.x, pt.y);
             ctx.save();
             ctx.fillStyle = pt.on_curve
@@ -313,19 +503,18 @@ export function Step2GlyphStudio({
               ctx.stroke();
             }
             ctx.restore();
-            void pIdx;
           });
         });
       }
     }
 
-    // Draw Anchor Pins (always visible in Anchor mode, subtle otherwise)
+    // Draw Anchor Pins
     glyph.anchors.forEach((a) => {
       const [ax, ay] = fontToCanvas(a.x, a.y);
       ctx.save();
       ctx.fillStyle = a.name === activeAnchorName ? "#0a72ef" : "#ff5b4f";
       ctx.beginPath();
-      ctx.arc(ax, ay, toolMode === "anchor" ? 7 : 4.5, 0, Math.PI * 2);
+      ctx.arc(ax, ay, studioTab === "anchor" ? 7 : 4.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 1.5;
@@ -335,7 +524,20 @@ export function Step2GlyphStudio({
       ctx.fillText(`@${a.name}`, ax + 9, ay + 4);
       ctx.restore();
     });
-  }, [glyph, ghostGlyph, showGhost, toolMode, activeContourIdx, activeAnchorName, project.pixel_grid, upem]);
+  }, [
+    glyph,
+    ghostGlyph,
+    showGhost,
+    ghostOpacity,
+    studioTab,
+    drawSubMode,
+    activeContourIdx,
+    activeAnchorName,
+    project.pixel_grid,
+    upem,
+    canvasPx,
+    selectedSlotInfo,
+  ]);
 
   const commitGlyph = async (nextGlyph: EditableGlyph) => {
     setGlyph(nextGlyph);
@@ -348,11 +550,78 @@ export function Step2GlyphStudio({
     }
   };
 
-  // Pointer handlers on Glyph Canvas
+  const loadGlyphFromPath = async (filePath: string) => {
+    setStudioTab("import");
+    if (/\.svg$/i.test(filePath)) {
+      try {
+        const svgText = await readTextFile(filePath);
+        setLoadedSource({ kind: "svg", path: filePath, base64: null, svgText });
+      } catch (e) {
+        onNotify(String(e), "error");
+      }
+    } else {
+      setLoadedSource({ kind: "raster", path: filePath, base64: null, svgText: null });
+    }
+  };
+
+  const handleChooseImageOrSvg = async () => {
+    const filePath = await pickGlyphImageOrSvg();
+    if (filePath) await loadGlyphFromPath(filePath);
+  };
+
+  const handleBulkFolderImport = async () => {
+    const dir = await pickExportDirectory();
+    if (!dir) return;
+    try {
+      const [updated, count, labels] = await api.importBulkFolder(project, dir, traceOpts);
+      onChange(updated);
+      if (count === 0) {
+        onNotify(
+          locale === "th"
+            ? "ไม่พบไฟล์ที่ชื่อตรงตัวอักษร/รหัส Unicode ในโฟลเดอร์นี้ (เช่น ก.png, A.svg, 0E01.png)"
+            : "No matching files found (name files like ก.png, A.svg, 0E01.png).",
+          "error"
+        );
+      } else {
+        onNotify(
+          locale === "th"
+            ? `นำเข้าสำเร็จ ${count} ช่อง: ${labels.slice(0, 6).join(", ")}${count > 6 ? "…" : ""}`
+            : `Imported ${count} glyphs: ${labels.slice(0, 6).join(", ")}`
+        );
+      }
+    } catch (e) {
+      onNotify(String(e), "error");
+    }
+  };
+
+  const handleSystemFontPick = async (item: SystemFontItem) => {
+    if (sysDialogMode === "ghost") {
+      setGhostFontPath(item.path);
+    } else if (sysDialogMode === "copy_glyph") {
+      try {
+        const extracted = await api.copySingleGlyphFromFont(
+          project,
+          selectedCp,
+          item.path,
+          item.face_index
+        );
+        await commitGlyph(extracted);
+        onNotify(
+          locale === "th"
+            ? `คัดลอกตัวอักษรจาก ${item.family_name} ลงช่องนี้แล้ว`
+            : `Copied character from ${item.family_name}.`
+        );
+      } catch (e) {
+        onNotify(String(e), "error");
+      }
+    }
+  };
+
+  // Pointer handlers
   const getCanvasCoords = (e: React.PointerEvent<HTMLCanvasElement>): [number, number] => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const scaleX = CANVAS_PX / rect.width;
-    const scaleY = CANVAS_PX / rect.height;
+    const scaleX = canvasPx / rect.width;
+    const scaleY = canvasPx / rect.height;
     return [(e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY];
   };
 
@@ -436,11 +705,12 @@ export function Step2GlyphStudio({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!glyph) return;
+    if (studioTab === "import") return;
     pushUndo(structuredClone(glyph));
     e.currentTarget.setPointerCapture(e.pointerId);
     const [cx, cy] = getCanvasCoords(e);
 
-    if (toolMode === "pixel") {
+    if (studioTab === "draw" && drawSubMode === "pixel") {
       if (pixelTool === "fill") {
         floodFillAt(cx, cy);
         return;
@@ -451,7 +721,7 @@ export function Step2GlyphStudio({
       return;
     }
 
-    if (toolMode === "anchor") {
+    if (studioTab === "anchor") {
       const [fx, fy] = canvasToFont(cx, cy);
       const existingIdx = glyph.anchors.findIndex((a) => a.name === activeAnchorName);
       const nextAnchors: GlyphAnchor[] = [...glyph.anchors];
@@ -464,7 +734,6 @@ export function Step2GlyphStudio({
       return;
     }
 
-    // Vector mode
     if (vectorTool === "move") {
       for (let cIdx = 0; cIdx < glyph.contours.length; cIdx++) {
         const pts = glyph.contours[cIdx].points;
@@ -527,38 +796,6 @@ export function Step2GlyphStudio({
     dragState.current = null;
   };
 
-  const handleImportSvg = async () => {
-    const svgPath = await pickSvgFile();
-    if (!svgPath) return;
-    try {
-      const content = await readTextFile(svgPath);
-      const imported = await api.importSvgGlyph(project, selectedCp, content);
-      await commitGlyph(imported);
-      onNotify(locale === "th" ? "นำเข้า SVG ลงช่องสำเร็จ" : "Imported SVG into glyph slot.");
-    } catch (e) {
-      onNotify(String(e), "error");
-    }
-  };
-
-  const handleTracePng = async () => {
-    const pngPath = await pickImageFile();
-    if (!pngPath) return;
-    try {
-      const traced = await api.tracePngGlyph(
-        project,
-        selectedCp,
-        pngPath,
-        toolMode === "pixel",
-        145,
-        0.45
-      );
-      await commitGlyph(traced);
-      onNotify(locale === "th" ? "แปลงภาพ PNG ลงช่องสำเร็จ" : "Traced PNG into glyph slot.");
-    } catch (e) {
-      onNotify(String(e), "error");
-    }
-  };
-
   const handleAddRect = () => {
     if (!glyph) return;
     const newContour: GlyphContour = {
@@ -597,7 +834,7 @@ export function Step2GlyphStudio({
     try {
       const stripped = await api.cloneStripTail(glyph);
       await commitGlyph(stripped);
-      onNotify(locale === "th" ? "ตัดเชิงล่างเรียบร้อย" : "Stripped lower tail.");
+      onNotify(locale === "th" ? "ตัดเชิงล่างของ ญ/ฐ เรียบร้อย" : "Stripped lower tail.");
     } catch (e) {
       onNotify(String(e), "error");
     }
@@ -607,7 +844,9 @@ export function Step2GlyphStudio({
     try {
       const updated = await api.syncPuaSlots(project);
       onChange(updated);
-      onNotify(locale === "th" ? "สร้างช่อง PUA ทั้ง 27 ช่องจากสระปัจจุบันแล้ว" : "Synced all 27 Thai PUA slots.");
+      onNotify(
+        locale === "th" ? "สร้างช่องสระเลื่อน PUA ทั้ง 27 ช่องแล้ว" : "Synced all 27 Thai PUA slots."
+      );
     } catch (e) {
       onNotify(String(e), "error");
     }
@@ -617,7 +856,7 @@ export function Step2GlyphStudio({
     const clean = customHexInput.trim().replace(/^u\+/i, "").replace(/^0x/i, "");
     const parsed = Number.parseInt(clean, 16);
     if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 0x10ffff) {
-      onNotify(locale === "th" ? "กรุณาใส่รหัส Hex ที่ถูกต้อง เช่น E001" : "Enter a valid hex codepoint.", "error");
+      onNotify(locale === "th" ? "กรุณาใส่รหัส Hex เช่น E001" : "Enter a valid hex codepoint.", "error");
       return;
     }
     if (!project.custom_codepoints.includes(parsed)) {
@@ -642,13 +881,22 @@ export function Step2GlyphStudio({
   return (
     <div className="workspace-container">
       <div className="split-studio">
-        {/* Left: Categorized Character Slot Grid */}
-        <section className="panel" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+        {/* Left: Full-height Character Slot Grid */}
+        <section className="panel studio-left-panel">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
             <strong style={{ fontSize: "13.5px" }}>
               {locale === "th" ? "ตารางช่องตัวอักษร" : "Character Slot Grid"}
             </strong>
-            <button type="button" className="btn btn-sm" onClick={() => setTemplateOpen(true)}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              title={
+                locale === "th"
+                  ? "ดาวน์โหลดแผ่นตารางพร้อมชื่อทุกช่องไปวาดใน Procreate / Photoshop"
+                  : "Export labeled template sheet for external drawing"
+              }
+              onClick={() => setTemplateOpen(true)}
+            >
               {dict.actions.templateSheet}
             </button>
           </div>
@@ -668,11 +916,7 @@ export function Step2GlyphStudio({
                 key={c.id}
                 type="button"
                 className="btn btn-sm"
-                style={
-                  categoryFilter === c.id
-                    ? { boxShadow: "0 0 0 1px var(--accent-blue)", color: "var(--accent-blue)" }
-                    : undefined
-                }
+                aria-pressed={categoryFilter === c.id}
                 onClick={() => setCategoryFilter(c.id)}
               >
                 {c.label}
@@ -721,8 +965,8 @@ export function Step2GlyphStudio({
           </div>
         </section>
 
-        {/* Right: Hybrid Glyph Canvas + Thai Helpers */}
-        <section className="panel" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+        {/* Right: Full-Viewport Workbench */}
+        <section className="panel studio-right-panel">
           {/* Selected Slot Header */}
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -731,7 +975,7 @@ export function Step2GlyphStudio({
                 style={{
                   fontSize: "24px",
                   lineHeight: 1,
-                  padding: "4px 10px",
+                  padding: "6px 12px",
                   borderRadius: "var(--radius-sm)",
                   boxShadow: "var(--shadow-border)",
                 }}
@@ -746,26 +990,38 @@ export function Step2GlyphStudio({
                       : selectedSlotInfo.label_en
                     : `U+${selectedCp.toString(16).toUpperCase()}`}
                 </div>
-                <div className="mono" style={{ fontSize: "11.5px", color: "var(--ink-secondary)" }}>
+                <div className="mono" style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
                   U+{selectedCp.toString(16).toUpperCase().padStart(4, "0")} ·{" "}
-                  {selectedSlotInfo?.thai_role || "glyph"}
+                  {glyphHasGeometry
+                    ? locale === "th"
+                      ? "มีตัวอักษรแล้ว"
+                      : "Has glyph"
+                    : locale === "th"
+                    ? "ช่องว่าง — พร้อมนำเข้าหรือวาด"
+                    : "Empty slot"}
                 </div>
               </div>
             </div>
 
-            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-              <button type="button" className="btn btn-sm" onClick={handleImportSvg}>
-                <FileCode2 size={13} aria-hidden="true" />
-                <span>{dict.actions.importSvg}</span>
-              </button>
-              <button type="button" className="btn btn-sm" onClick={handleTracePng}>
-                <ImagePlus size={13} aria-hidden="true" />
-                <span>{dict.actions.tracePng}</span>
-              </button>
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+              <select
+                aria-label="Canvas Zoom"
+                className="select"
+                style={{ width: "auto", minBlockSize: "28px", paddingBlock: "2px" }}
+                value={zoomMode}
+                onChange={(e) => setZoomMode(e.target.value as ZoomMode)}
+              >
+                <option value="fit">{locale === "th" ? "ขยายพอดีจอ" : "Zoom: Fit"}</option>
+                <option value="75">75%</option>
+                <option value="100">100%</option>
+                <option value="125">125%</option>
+              </select>
+
               <button
                 type="button"
                 className="btn btn-blue btn-sm"
                 disabled={!glyph}
+                title={locale === "th" ? "บันทึกการเปลี่ยนแปลงช่องนี้ (Ctrl+S)" : "Save glyph (Ctrl+S)"}
                 onClick={() => glyph && commitGlyph(glyph)}
               >
                 <Save size={13} aria-hidden="true" />
@@ -774,31 +1030,31 @@ export function Step2GlyphStudio({
             </div>
           </div>
 
-          {/* Mode Tabs */}
-          <div role="tablist" aria-label="Glyph editor mode">
+          {/* User-friendly 3 Modes */}
+          <div role="tablist" aria-label="Glyph studio mode">
             <button
               type="button"
               role="tab"
-              aria-selected={toolMode === "pixel"}
-              onClick={() => setToolMode("pixel")}
+              aria-selected={studioTab === "import"}
+              onClick={() => setStudioTab("import")}
             >
-              <Grid3X3 size={13} style={{ marginInlineEnd: "6px", verticalAlign: "-2px" }} aria-hidden="true" />
-              {dict.labels.modePixel}
+              <ImagePlus size={13} style={{ marginInlineEnd: "6px", verticalAlign: "-2px" }} aria-hidden="true" />
+              {dict.labels.modeImport}
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={toolMode === "vector"}
-              onClick={() => setToolMode("vector")}
+              aria-selected={studioTab === "draw"}
+              onClick={() => setStudioTab("draw")}
             >
               <PenTool size={13} style={{ marginInlineEnd: "6px", verticalAlign: "-2px" }} aria-hidden="true" />
-              {dict.labels.modeVector}
+              {dict.labels.modeDraw}
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={toolMode === "anchor"}
-              onClick={() => setToolMode("anchor")}
+              aria-selected={studioTab === "anchor"}
+              onClick={() => setStudioTab("anchor")}
             >
               <Pin size={13} style={{ marginInlineEnd: "6px", verticalAlign: "-2px" }} aria-hidden="true" />
               {dict.labels.modeAnchor}
@@ -806,172 +1062,242 @@ export function Step2GlyphStudio({
           </div>
 
           <div className="canvas-stage">
-            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-              {/* Mode-Specific Sub-Toolbar */}
-              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
-                {toolMode === "pixel" && (
-                  <>
+            <div className="glyph-canvas-col">
+              {/* Contextual Toolbar */}
+              {studioTab === "import" && (
+                <div className="import-drop-banner">
+                  <span style={{ color: "var(--ink-secondary)" }}>
+                    {locale === "th"
+                      ? "ลากรูป PNG/JPG/SVG มาวาง หรือกด Ctrl+V เพื่อใส่ลงช่องนี้"
+                      : "Drop PNG/JPG/SVG here or press Ctrl+V to paste into this slot"}
+                  </span>
+                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                     <button
                       type="button"
-                      className="btn btn-sm"
-                      aria-pressed={pixelTool === "brush"}
-                      onClick={() => setPixelTool("brush")}
+                      className="btn btn-sm btn-primary"
+                      onClick={handleChooseImageOrSvg}
                     >
-                      Brush
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      aria-pressed={pixelTool === "eraser"}
-                      onClick={() => setPixelTool("eraser")}
-                    >
-                      <Eraser size={13} aria-hidden="true" /> Eraser
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      aria-pressed={pixelTool === "fill"}
-                      onClick={() => setPixelTool("fill")}
-                    >
-                      <PaintBucket size={13} aria-hidden="true" /> Fill
-                    </button>
-                    <button type="button" className="btn btn-sm" onClick={handleMirrorPixel}>
-                      <FlipHorizontal2 size={13} aria-hidden="true" /> Mirror
+                      <ImagePlus size={13} aria-hidden="true" />
+                      <span>{dict.actions.importImageOrSvg}</span>
                     </button>
                     <button
                       type="button"
                       className="btn btn-sm"
-                      disabled={undoStack.length === 0}
-                      onClick={handleUndo}
+                      title={
+                        locale === "th"
+                          ? "เลือกโฟลเดอร์ที่มีไฟล์ชื่อ ก.png, ข.svg, A.png ระบบจะใส่ทุกช่องให้อัตโนมัติ"
+                          : "Import all character images named like ก.png or 0E01.png from a folder"
+                      }
+                      onClick={handleBulkFolderImport}
                     >
-                      Undo
+                      <FolderInput size={13} aria-hidden="true" />
+                      <span>{dict.actions.importBulkFolder}</span>
                     </button>
-                    <select
-                      aria-label="Pixel grid size"
-                      className="select"
-                      style={{ width: "auto", minBlockSize: "28px", paddingBlock: "2px" }}
-                      value={`${project.pixel_grid.width}x${project.pixel_grid.height}`}
-                      onChange={(e) => {
-                        const [w, h] = e.target.value.split("x").map(Number);
-                        const nextGrid = {
-                          width: w,
-                          height: h,
-                          baseline_row: Math.round(h * 0.75),
-                          consonant_top_row: Math.round(h * 0.37),
-                          upper_vowel_row: Math.round(h * 0.2),
-                          tone_row: Math.max(0, Math.round(h * 0.08)),
-                          descender_row: Math.min(h - 1, Math.round(h * 0.92)),
-                        };
-                        onChange({ ...project, pixel_grid: nextGrid });
-                        if (glyph) {
-                          setGlyph({
-                            ...glyph,
-                            pixel_bitmap: { width: w, height: h, cells: new Array(w * h).fill(false) },
-                          });
-                        }
-                      }}
-                    >
-                      <option value="8x12">8×12</option>
-                      <option value="12x16">12×16</option>
-                      <option value="16x24">16×24</option>
-                      <option value="24x24">24×24</option>
-                      <option value="32x32">32×32</option>
-                    </select>
                     <button
                       type="button"
                       className="btn btn-sm"
-                      onClick={() => {
-                        if (!glyph) return;
-                        setGlyph({
-                          ...glyph,
-                          pixel_bitmap: {
-                            width: project.pixel_grid.width,
-                            height: project.pixel_grid.height,
-                            cells: new Array(project.pixel_grid.width * project.pixel_grid.height).fill(false),
-                          },
-                          contours: [],
-                        });
-                        setDirty(true);
-                      }}
+                      title={
+                        locale === "th"
+                          ? "คัดลอกตัวอักษรนี้ตัวเดียวจากฟอนต์อื่นใน Windows"
+                          : "Extract this single character from another font"
+                      }
+                      onClick={() => setSysDialogMode("copy_glyph")}
                     >
-                      <Trash2 size={13} aria-hidden="true" /> Clear
+                      <Languages size={13} aria-hidden="true" />
+                      <span>{dict.actions.copyFromFont}</span>
                     </button>
-                  </>
-                )}
+                  </div>
+                </div>
+              )}
 
-                {toolMode === "vector" && (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      aria-pressed={vectorTool === "move"}
-                      onClick={() => setVectorTool("move")}
-                    >
-                      Move Node
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      aria-pressed={vectorTool === "pen"}
-                      onClick={() => setVectorTool("pen")}
-                    >
-                      Pen (+Shift = Curve)
-                    </button>
-                    <button type="button" className="btn btn-sm" onClick={handleAddRect}>
-                      + Rect
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        if (!glyph) return;
-                        setGlyph({ ...glyph, contours: [...glyph.contours, { points: [] }] });
-                        setActiveContourIdx(glyph.contours.length);
-                      }}
-                    >
-                      + Contour
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        if (!glyph) return;
-                        setGlyph({ ...glyph, contours: [] });
-                        setDirty(true);
-                      }}
-                    >
-                      <Trash2 size={13} aria-hidden="true" /> Clear
-                    </button>
-                  </>
-                )}
+              {studioTab === "draw" && (
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-pressed={drawSubMode === "pixel"}
+                    onClick={() => setDrawSubMode("pixel")}
+                  >
+                    {dict.labels.modePixel}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-pressed={drawSubMode === "vector"}
+                    onClick={() => setDrawSubMode("vector")}
+                  >
+                    {dict.labels.modeVector}
+                  </button>
 
-                {toolMode === "anchor" && (
-                  <>
-                    {(["top", "bottom", "tone"] as const).map((name) => (
+                  {drawSubMode === "pixel" ? (
+                    <>
                       <button
-                        key={name}
                         type="button"
                         className="btn btn-sm"
-                        aria-pressed={activeAnchorName === name}
-                        onClick={() => setActiveAnchorName(name)}
+                        aria-pressed={pixelTool === "brush"}
+                        onClick={() => setPixelTool("brush")}
                       >
-                        @{name}
+                        {locale === "th" ? "วาดจุด" : "Brush"}
                       </button>
-                    ))}
-                    <span style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
-                      {locale === "th"
-                        ? "คลิกบนแคนวาสเพื่อปักหมุดจุดเกาะสระ"
-                        : "Click canvas to place anchor pin"}
-                    </span>
-                  </>
-                )}
-              </div>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        aria-pressed={pixelTool === "eraser"}
+                        onClick={() => setPixelTool("eraser")}
+                      >
+                        <Eraser size={13} aria-hidden="true" /> {locale === "th" ? "ยางลบ" : "Eraser"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        aria-pressed={pixelTool === "fill"}
+                        onClick={() => setPixelTool("fill")}
+                      >
+                        <PaintBucket size={13} aria-hidden="true" /> {locale === "th" ? "เทสี" : "Fill"}
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={handleMirrorPixel}>
+                        <FlipHorizontal2 size={13} aria-hidden="true" /> {locale === "th" ? "กลับซ้ายขวา" : "Mirror"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={undoStack.length === 0}
+                        onClick={handleUndo}
+                      >
+                        Undo
+                      </button>
+                      <select
+                        aria-label="Pixel grid size"
+                        className="select"
+                        style={{ width: "auto", minBlockSize: "28px", paddingBlock: "2px" }}
+                        value={`${project.pixel_grid.width}x${project.pixel_grid.height}`}
+                        onChange={(e) => {
+                          const [w, h] = e.target.value.split("x").map(Number);
+                          const nextGrid = {
+                            width: w,
+                            height: h,
+                            baseline_row: Math.round(h * 0.75),
+                            consonant_top_row: Math.round(h * 0.37),
+                            upper_vowel_row: Math.round(h * 0.2),
+                            tone_row: Math.max(0, Math.round(h * 0.08)),
+                            descender_row: Math.min(h - 1, Math.round(h * 0.92)),
+                          };
+                          onChange({ ...project, pixel_grid: nextGrid });
+                          if (glyph) {
+                            setGlyph({
+                              ...glyph,
+                              pixel_bitmap: { width: w, height: h, cells: new Array(w * h).fill(false) },
+                            });
+                          }
+                        }}
+                      >
+                        <option value="8x12">8×12</option>
+                        <option value="12x16">12×16</option>
+                        <option value="16x24">16×24</option>
+                        <option value="24x24">24×24</option>
+                        <option value="32x32">32×32</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          if (!glyph) return;
+                          setGlyph({
+                            ...glyph,
+                            pixel_bitmap: {
+                              width: project.pixel_grid.width,
+                              height: project.pixel_grid.height,
+                              cells: new Array(project.pixel_grid.width * project.pixel_grid.height).fill(false),
+                            },
+                            contours: [],
+                          });
+                          setDirty(true);
+                        }}
+                      >
+                        <Trash2 size={13} aria-hidden="true" /> {locale === "th" ? "ล้างช่อง" : "Clear"}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        aria-pressed={vectorTool === "move"}
+                        onClick={() => setVectorTool("move")}
+                      >
+                        {locale === "th" ? "ขยับจุด" : "Move Node"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        aria-pressed={vectorTool === "pen"}
+                        onClick={() => setVectorTool("pen")}
+                      >
+                        {locale === "th" ? "ปากกา (+Shift โค้ง)" : "Pen (+Shift Curve)"}
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={handleAddRect}>
+                        + {locale === "th" ? "สี่เหลี่ยม" : "Rect"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={undoStack.length === 0}
+                        onClick={handleUndo}
+                      >
+                        Undo
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          if (!glyph) return;
+                          setGlyph({ ...glyph, contours: [] });
+                          setDirty(true);
+                        }}
+                      >
+                        <Trash2 size={13} aria-hidden="true" /> {locale === "th" ? "ล้างช่อง" : "Clear"}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
 
-              <div className="glyph-canvas-wrap">
+              {studioTab === "anchor" && (
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+                  {(
+                    [
+                      ["top", locale === "th" ? "จุดสระบน (@top)" : "Upper Vowel (@top)"],
+                      ["bottom", locale === "th" ? "จุดสระล่าง (@bottom)" : "Lower Vowel (@bottom)"],
+                      ["tone", locale === "th" ? "จุดวรรณยุกต์ (@tone)" : "Tone Mark (@tone)"],
+                    ] as const
+                  ).map(([name, lbl]) => (
+                    <button
+                      key={name}
+                      type="button"
+                      className="btn btn-sm"
+                      aria-pressed={activeAnchorName === name}
+                      onClick={() => setActiveAnchorName(name)}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                  <span style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
+                    {locale === "th"
+                      ? "คลิกบนตัวอักษรเพื่อปักหมุดตำแหน่งให้สระ/วรรณยุกต์เกาะตรงจุด"
+                      : "Click on the glyph to pin where Thai vowels & tones attach"}
+                  </span>
+                </div>
+              )}
+
+              <div
+                ref={canvasWrapRef}
+                className="glyph-canvas-wrap"
+                data-drag-active={dragActive}
+              >
                 <canvas
                   ref={canvasRef}
-                  width={CANVAS_PX}
-                  height={CANVAS_PX}
+                  width={canvasPx}
+                  height={canvasPx}
                   onContextMenu={(e) => e.preventDefault()}
                   onPointerDown={handlePointerDown}
                   onPointerMove={handlePointerMove}
@@ -980,13 +1306,135 @@ export function Step2GlyphStudio({
               </div>
             </div>
 
-            {/* Side Inspector: Metrics, Ghost Overlay, Thai Mod Helpers & Live Combo Strip */}
-            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            {/* Right Inspector Column */}
+            <div className="studio-inspector-col">
+              {/* Live Import Fit Sliders (active when importing image/SVG into this slot) */}
+              {studioTab === "import" && (
+                <div className="panel-subtle" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                  <strong style={{ fontSize: "12.5px" }}>
+                    {locale === "th" ? "ปรับแต่งรูปที่นำเข้า (Live Fit)" : "Imported Image Fit"}
+                  </strong>
+
+                  <div style={{ display: "flex", gap: "6px" }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ flex: 1 }}
+                      aria-pressed={!traceOpts.pixel_mode}
+                      onClick={() => setTraceOpts((o) => ({ ...o, pixel_mode: false }))}
+                    >
+                      {locale === "th" ? "ลายเส้นคม" : "Smooth"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ flex: 1 }}
+                      aria-pressed={traceOpts.pixel_mode}
+                      onClick={() => setTraceOpts((o) => ({ ...o, pixel_mode: true }))}
+                    >
+                      {locale === "th" ? "พิกเซล" : "Pixel"}
+                    </button>
+                  </div>
+
+                  <div className="range-row">
+                    <div className="range-head">
+                      <label htmlFor="fit-scale">{locale === "th" ? "ขนาดภาพ" : "Scale"}</label>
+                      <span className="range-val">{Math.round(traceOpts.scale * 100)}%</span>
+                    </div>
+                    <input
+                      id="fit-scale"
+                      type="range"
+                      min={0.4}
+                      max={1.8}
+                      step={0.05}
+                      value={traceOpts.scale}
+                      onChange={(e) => setTraceOpts((o) => ({ ...o, scale: Number(e.target.value) }))}
+                    />
+                  </div>
+
+                  <div className="range-row">
+                    <div className="range-head">
+                      <label htmlFor="fit-ox">{locale === "th" ? "ขยับซ้าย–ขวา" : "Offset X"}</label>
+                      <span className="range-val">{traceOpts.offset_x}u</span>
+                    </div>
+                    <input
+                      id="fit-ox"
+                      type="range"
+                      min={-300}
+                      max={300}
+                      step={10}
+                      value={traceOpts.offset_x}
+                      onChange={(e) => setTraceOpts((o) => ({ ...o, offset_x: Number(e.target.value) }))}
+                    />
+                  </div>
+
+                  <div className="range-row">
+                    <div className="range-head">
+                      <label htmlFor="fit-oy">{locale === "th" ? "ขยับขึ้น–ลง" : "Offset Y"}</label>
+                      <span className="range-val">{traceOpts.offset_y}u</span>
+                    </div>
+                    <input
+                      id="fit-oy"
+                      type="range"
+                      min={-300}
+                      max={300}
+                      step={10}
+                      value={traceOpts.offset_y}
+                      onChange={(e) => setTraceOpts((o) => ({ ...o, offset_y: Number(e.target.value) }))}
+                    />
+                  </div>
+
+                  <div className="range-row">
+                    <div className="range-head">
+                      <label htmlFor="fit-thr">{locale === "th" ? "ความเข้มเส้น" : "Ink Threshold"}</label>
+                      <span className="range-val">{traceOpts.threshold}</span>
+                    </div>
+                    <input
+                      id="fit-thr"
+                      type="range"
+                      min={50}
+                      max={230}
+                      step={5}
+                      value={traceOpts.threshold}
+                      onChange={(e) => setTraceOpts((o) => ({ ...o, threshold: Number(e.target.value) }))}
+                    />
+                  </div>
+
+                  {!traceOpts.pixel_mode && (
+                    <div className="range-row">
+                      <div className="range-head">
+                        <label htmlFor="fit-sm">{locale === "th" ? "ความเรียบโค้ง" : "Smoothness"}</label>
+                        <span className="range-val">{traceOpts.smoothness.toFixed(2)}</span>
+                      </div>
+                      <input
+                        id="fit-sm"
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={traceOpts.smoothness}
+                        onChange={(e) =>
+                          setTraceOpts((o) => ({ ...o, smoothness: Number(e.target.value) }))
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               {glyph && (
                 <div className="panel-subtle" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                   <div className="field">
-                    <label className="field-label" htmlFor="glyph-adv">
-                      Advance Width (units)
+                    <label
+                      className="field-label"
+                      htmlFor="glyph-adv"
+                      title={
+                        locale === "th"
+                          ? "ระยะห่างก่อนขึ้นตัวอักษรถัดไป (สระ/วรรณยุกต์บนล่างควรเป็น 0)"
+                          : "Horizontal advance width before the next character (0 for Thai combining marks)"
+                      }
+                    >
+                      {dict.labels.advanceWidth}
                     </label>
                     <input
                       id="glyph-adv"
@@ -1011,17 +1459,34 @@ export function Step2GlyphStudio({
                   />
                   <span>{dict.labels.ghostRef}</span>
                 </label>
+                {showGhost && (
+                  <div className="range-row">
+                    <div className="range-head">
+                      <label htmlFor="ghost-op">{locale === "th" ? "ความจางไกด์" : "Opacity"}</label>
+                      <span className="range-val">{Math.round(ghostOpacity * 100)}%</span>
+                    </div>
+                    <input
+                      id="ghost-op"
+                      type="range"
+                      min={0.05}
+                      max={0.5}
+                      step={0.05}
+                      value={ghostOpacity}
+                      onChange={(e) => setGhostOpacity(Number(e.target.value))}
+                    />
+                  </div>
+                )}
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => setGhostSysOpen(true)}
+                  onClick={() => setSysDialogMode("ghost")}
                 >
                   {ghostFontPath
                     ? locale === "th"
-                      ? "เปลี่ยนฟอนต์ต้นแบบจาง"
+                      ? "เปลี่ยนฟอนต์ไกด์จาง"
                       : "Change Ghost Font"
                     : locale === "th"
-                    ? "เลือกฟอนต์ต้นแบบ (Ghost)"
+                    ? "เลือกฟอนต์ไกด์จางจากเครื่อง"
                     : "Pick Ghost Font"}
                 </button>
               </div>
@@ -1032,7 +1497,7 @@ export function Step2GlyphStudio({
                   style={{
                     background: "#111113",
                     borderRadius: "var(--radius-sm)",
-                    padding: "8px",
+                    padding: "10px",
                     minBlockSize: "64px",
                     display: "grid",
                     placeItems: "center",
@@ -1048,17 +1513,41 @@ export function Step2GlyphStudio({
                       style={{ maxInlineSize: "100%", blockSize: "auto" }}
                     />
                   ) : (
-                    <span style={{ fontSize: "11px", color: "#a1a1aa" }}>—</span>
+                    <span style={{ fontSize: "11.5px", color: "#a1a1aa", textAlign: "center" }}>
+                      {locale === "th"
+                        ? "นำเข้าภาพหรือวาดช่องนี้ก่อน เพื่อดูตัวอย่างซ้อนสระ"
+                        : "Import or draw this glyph to preview Thai stacking"}
+                    </span>
                   )}
                 </div>
               </div>
 
               <div className="panel-subtle" style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                <button type="button" className="btn btn-sm" onClick={handleStripTail}>
-                  <Scissors size={13} aria-hidden="true" />
-                  <span>{dict.actions.stripTail}</span>
-                </button>
-                <button type="button" className="btn btn-sm" onClick={handleSyncPua}>
+                {isRemovableTailSlot && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    title={
+                      locale === "th"
+                        ? "ลบหางล่างของ ญ หรือ ฐ อัตโนมัติเพื่อไม่ให้ชนกับสระอุ/สระอู"
+                        : "Removes the lower loop of ญ/ฐ so ุ and ู fit cleanly"
+                    }
+                    onClick={handleStripTail}
+                  >
+                    <Scissors size={13} aria-hidden="true" />
+                    <span>{dict.actions.stripTail}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  title={
+                    locale === "th"
+                      ? "สร้างชุดสระ/วรรณยุกต์เลื่อนตำแหน่ง (U+F700–U+F71A) สำหรับเกมที่ไม่รองรับ OpenType"
+                      : "Generate pre-shifted PUA Thai glyphs for engines without OpenType shaping"
+                  }
+                  onClick={handleSyncPua}
+                >
                   <Sparkles size={13} aria-hidden="true" />
                   <span>{dict.actions.syncPua}</span>
                 </button>
@@ -1069,11 +1558,11 @@ export function Step2GlyphStudio({
       </div>
 
       <SystemFontDialog
-        open={ghostSysOpen}
+        open={sysDialogMode !== null}
         locale={locale}
         preferThaiOnly
-        onClose={() => setGhostSysOpen(false)}
-        onSelect={(item: SystemFontItem) => setGhostFontPath(item.path)}
+        onClose={() => setSysDialogMode(null)}
+        onSelect={handleSystemFontPick}
       />
 
       <TemplateSheetDialog

@@ -15,7 +15,10 @@ use saraforge_core::font_io::{
     collect_supported_codepoints_from_bytes, enumerate_system_fonts, extract_glyph_from_bytes,
     inspect_font_bytes, list_ttc_faces, read_font_bytes, FontFaceSummary, SystemFontItem,
 };
-use saraforge_core::glyph_convert::{pixel_bitmap_to_contours, svg_to_contours, trace_image_bytes_to_glyph};
+use saraforge_core::glyph_convert::{
+    import_bulk_glyph_folder, import_svg_with_options, pixel_bitmap_to_contours, svg_to_contours,
+    trace_image_bytes_to_glyph, trace_image_bytes_with_options, TraceOptions,
+};
 use saraforge_core::merge::{compile_project_ttf, CompiledFontOutput, FontSourceBytes};
 use saraforge_core::metrics::{
     apply_safe_zone_to_project, auto_match_thai_to_english,
@@ -427,17 +430,100 @@ pub fn sync_pua_slots_cmd(
 }
 
 #[tauri::command]
+pub fn trace_image_glyph_cmd(
+    project: SaraForgeProject,
+    codepoint: u32,
+    image_path: Option<String>,
+    image_base64: Option<String>,
+    opts: TraceOptions,
+) -> Result<EditableGlyph, String> {
+    let bytes = if let Some(b64) = image_base64 {
+        let stripped = b64.split(',').last().unwrap_or(&b64);
+        base64::engine::general_purpose::STANDARD
+            .decode(stripped)
+            .map_err(|e| format!("Invalid pasted image data: {e}"))?
+    } else if let Some(path) = image_path {
+        std::fs::read(&path).map_err(|e| e.to_string())?
+    } else {
+        return Err("Provide an image file or pasted image.".into());
+    };
+    trace_image_bytes_with_options(codepoint, &bytes, &project.pixel_grid, project.units_per_em, &opts)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn import_svg_glyph_options_cmd(
+    project: SaraForgeProject,
+    codepoint: u32,
+    svg_content: String,
+    scale: f64,
+    offset_x: f64,
+    offset_y: f64,
+) -> Result<EditableGlyph, String> {
+    import_svg_with_options(
+        codepoint,
+        &svg_content,
+        project.units_per_em,
+        scale,
+        offset_x,
+        offset_y,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn import_bulk_folder_cmd(
+    mut project: SaraForgeProject,
+    dir_path: String,
+    opts: TraceOptions,
+) -> Result<(SaraForgeProject, usize, Vec<String>), String> {
+    let (glyphs, labels) =
+        import_bulk_glyph_folder(Path::new(&dir_path), &project, &opts).map_err(|e| e.to_string())?;
+    let count = glyphs.len();
+    for g in glyphs {
+        project.glyph_overrides.insert(g.codepoint, g);
+    }
+    Ok((project, count, labels))
+}
+
+#[tauri::command]
+pub fn copy_single_glyph_from_font_cmd(
+    project: SaraForgeProject,
+    codepoint: u32,
+    font_path: String,
+    face_index: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<EditableGlyph, String> {
+    let bytes = state.get_or_read_font(&font_path)?;
+    let glyph = extract_glyph_from_bytes(
+        &bytes,
+        face_index.unwrap_or(0),
+        codepoint,
+        project.units_per_em,
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+    )
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| format!("Character U+{codepoint:04X} not found in selected font."))?;
+    Ok(glyph)
+}
+
+#[tauri::command]
 pub fn export_template_sheet_cmd(
     project: SaraForgeProject,
     group: TemplateSheetGroup,
     format: String,
     out_path: String,
+    show_ghost_glyph: Option<bool>,
 ) -> Result<String, String> {
+    let ghost = show_ghost_glyph.unwrap_or(true);
     if format.eq_ignore_ascii_case("svg") {
-        let svg = export_template_svg(group, &project);
+        let svg = export_template_svg(group, &project, ghost);
         std::fs::write(&out_path, svg).map_err(|e| e.to_string())?;
     } else {
-        let (png, _) = export_template_png(group, &project).map_err(|e| e.to_string())?;
+        let (png, _) = export_template_png(group, &project, ghost).map_err(|e| e.to_string())?;
         std::fs::write(&out_path, png).map_err(|e| e.to_string())?;
     }
     Ok(out_path)

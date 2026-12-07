@@ -262,6 +262,15 @@ export interface GlyphEditPayload {
   ghost_glyph: EditableGlyph | null;
 }
 
+export interface TraceOptions {
+  pixel_mode: boolean;
+  threshold: number;
+  smoothness: number;
+  scale: number;
+  offset_x: number;
+  offset_y: number;
+}
+
 export type TemplateSheetGroup =
   | "thai_consonants"
   | "thai_vowels_tones"
