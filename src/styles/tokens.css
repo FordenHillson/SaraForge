@@ -1,0 +1,92 @@
+@layer theme {
+  :root {
+    --font-sans: "Geist Sans", "IBM Plex Sans Thai", system-ui, -apple-system, sans-serif;
+    --font-thai: "IBM Plex Sans Thai", "Geist Sans", system-ui, sans-serif;
+    --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+
+    /* LongCipher Workflow Accents (functional only) */
+    --accent-blue: #0a72ef;
+    --accent-blue-hover: #0060d4;
+    --accent-red: #ff5b4f;
+    --accent-pink: #de1d8d;
+
+    /* Literal light / dark pairs */
+    --bg-canvas-light: #ffffff;
+    --bg-canvas-dark: #0a0a0a;
+    --bg-subtle-light: #fafbfc;
+    --bg-subtle-dark: #111113;
+    --bg-elevated-light: #ffffff;
+    --bg-elevated-dark: #161618;
+    --bg-hover-light: rgba(0, 0, 0, 0.04);
+    --bg-hover-dark: rgba(255, 255, 255, 0.06);
+
+    --ink-primary-light: #171717;
+    --ink-primary-dark: #ededed;
+    --ink-secondary-light: #525252;
+    --ink-secondary-dark: #a1a1aa;
+    --ink-muted-light: #737373;
+    --ink-muted-dark: #71717a;
+
+    /* Shadow-as-border rings */
+    --ring-light: rgba(0, 0, 0, 0.09);
+    --ring-dark: rgba(255, 255, 255, 0.13);
+    --ring-strong-light: rgba(0, 0, 0, 0.18);
+    --ring-strong-dark: rgba(255, 255, 255, 0.24);
+
+    /* Fallback defaults (light) */
+    --bg-canvas: var(--bg-canvas-light);
+    --bg-subtle: var(--bg-subtle-light);
+    --bg-elevated: var(--bg-elevated-light);
+    --bg-hover: var(--bg-hover-light);
+    --ink-primary: var(--ink-primary-light);
+    --ink-secondary: var(--ink-secondary-light);
+    --ink-muted: var(--ink-muted-light);
+    --ring-color: var(--ring-light);
+    --ring-strong: var(--ring-strong-light);
+
+    @media (prefers-color-scheme: dark) {
+      --bg-canvas: var(--bg-canvas-dark);
+      --bg-subtle: var(--bg-subtle-dark);
+      --bg-elevated: var(--bg-elevated-dark);
+      --bg-hover: var(--bg-hover-dark);
+      --ink-primary: var(--ink-primary-dark);
+      --ink-secondary: var(--ink-secondary-dark);
+      --ink-muted: var(--ink-muted-dark);
+      --ring-color: var(--ring-dark);
+      --ring-strong: var(--ring-strong-dark);
+    }
+
+    @supports (color: light-dark(white, black)) {
+      --bg-canvas: light-dark(var(--bg-canvas-light), var(--bg-canvas-dark));
+      --bg-subtle: light-dark(var(--bg-subtle-light), var(--bg-subtle-dark));
+      --bg-elevated: light-dark(var(--bg-elevated-light), var(--bg-elevated-dark));
+      --bg-hover: light-dark(var(--bg-hover-light), var(--bg-hover-dark));
+      --ink-primary: light-dark(var(--ink-primary-light), var(--ink-primary-dark));
+      --ink-secondary: light-dark(var(--ink-secondary-light), var(--ink-secondary-dark));
+      --ink-muted: light-dark(var(--ink-muted-light), var(--ink-muted-dark));
+      --ring-color: light-dark(var(--ring-light), var(--ring-dark));
+      --ring-strong: light-dark(var(--ring-strong-light), var(--ring-strong-dark));
+    }
+
+    --shadow-border: 0 0 0 1px var(--ring-color);
+    --shadow-border-strong: 0 0 0 1px var(--ring-strong);
+    --shadow-card: 0 0 0 1px var(--ring-color), 0 2px 6px rgba(0, 0, 0, 0.04);
+    --shadow-modal: 0 0 0 1px var(--ring-strong), 0 16px 40px rgba(0, 0, 0, 0.22);
+
+    --radius-xs: 2px;
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --transition-fast: 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+    color-scheme: light dark;
+    accent-color: var(--accent-blue);
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+}

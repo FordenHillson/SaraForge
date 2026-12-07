@@ -1,0 +1,86 @@
+@layer reset {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    block-size: 100%;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  p,
+  ul,
+  ol {
+    margin: 0;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    scrollbar-color: var(--ring-strong) transparent;
+  }
+
+  body {
+    overflow-x: hidden;
+  }
+
+  :is(h1, h2, h3) {
+    text-wrap: balance;
+    font-weight: 600;
+  }
+
+  /* Tight negative tracking ONLY on English headings; never on Thai text */
+  :lang(en) :is(h1, h2) {
+    letter-spacing: -0.025em;
+  }
+
+  :lang(th),
+  .thai-text {
+    font-family: var(--font-thai);
+    letter-spacing: 0;
+  }
+
+  code,
+  pre,
+  .mono,
+  .tnum {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

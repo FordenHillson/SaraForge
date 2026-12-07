@@ -1,0 +1,13 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+target/
+src-tauri/gen/
+
+# Local AI QA skills (cloned during setup)
+.agents/
+
+# OS & Logs
+*.log
+.DS_Store
+Thumbs.db

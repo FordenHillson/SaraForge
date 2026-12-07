@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: TypeScript check & Rust tests
+        run: |
+          npx tsc --noEmit
+          cargo test --workspace
+
+      - name: Build Tauri installers & publish GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "SaraForge v__VERSION__"
+          releaseBody: |
+            ## SaraForge (สระฟอร์จ) — Thai & English Game Font Studio
+
+            ### Included Windows Downloads
+            - **NSIS Setup (`*-setup.exe`)** — Standard Windows installer
+            - **MSI Installer (`*.msi`)** — Windows MSI package
+            - **Portable ZIP (`SaraForge-windows-x64-portable.zip`)** — Standalone `saraforge.exe` + `saraforge-cli.exe`
+            - **CLI Binary (`saraforge-cli-windows-x64.exe`)** — Headless batch exporter & Thai PUA converter
+          releaseDraft: false
+          prerelease: false
+
+      - name: Build saraforge-cli release binary
+        run: cargo build --release -p saraforge-core --bin saraforge-cli
+
+      - name: Package portable ZIP and upload extra binaries
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if (-not $tag -or -not $tag.StartsWith("v")) {
+            $tag = "v" + (Get-Content package.json | ConvertFrom-Json).version
+          }
+          New-Item -ItemType Directory -Force -Path dist-release/portable | Out-Null
+          Copy-Item target/release/saraforge.exe dist-release/portable/
+          Copy-Item target/release/saraforge-cli.exe dist-release/portable/
+          Copy-Item README.md dist-release/portable/
+          Compress-Archive -Path dist-release/portable/* -DestinationPath dist-release/SaraForge-windows-x64-portable.zip -Force
+          Copy-Item target/release/saraforge-cli.exe dist-release/saraforge-cli-windows-x64.exe -Force
+          gh release upload $tag dist-release/SaraForge-windows-x64-portable.zip dist-release/saraforge-cli-windows-x64.exe --clobber

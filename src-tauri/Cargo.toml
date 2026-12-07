@@ -1,0 +1,21 @@
+[package]
+name = "saraforge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "saraforge_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+saraforge-core = { path = "../crates/saraforge-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"

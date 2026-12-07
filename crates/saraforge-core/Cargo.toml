@@ -1,0 +1,27 @@
+[package]
+name = "saraforge-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+write-fonts = { version = "0.56", features = ["read"] }
+ttf-parser = "0.25"
+rustybuzz = "0.20"
+swash = "0.2"
+kurbo = "0.13"
+svgtypes = "0.16"
+fdsm = "0.8"
+nalgebra = "0.34"
+image = { version = "0.25", default-features = false, features = ["png", "tga"] }
+ddsfile = "0.6"
+rect_packer = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+
+[[bin]]
+name = "saraforge-cli"
+path = "src/bin/saraforge-cli.rs"

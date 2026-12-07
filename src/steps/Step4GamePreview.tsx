@@ -1,0 +1,243 @@
+import type React from "react";
+import { useEffect, useState } from "react";
+import { ImagePlus } from "lucide-react";
+import { api } from "../lib/tauriApi";
+import type { Dict, Locale } from "../i18n/useI18n";
+import type { SaraForgeProject } from "../types/project";
+import { PreviewPane } from "../components/PreviewPane";
+
+interface Step4GamePreviewProps {
+  project: SaraForgeProject;
+  dict: Dict;
+  locale: Locale;
+}
+
+const TORTURE_PRESETS = [
+  {
+    label: "สระลอย-ซ้อน-จม",
+    text: "ปี้ ฝื๋อ ฟุ้ง ญี่ปุ่น ฎีกา ฐาน กตัญญู น้ำปั่น ต่ำต้อย ป้ำเป๋อ",
+  },
+  {
+    label: "RPG Dialogue + HUD",
+    text: "[Quest] กู้คืนศิลาศักดิ์สิทธิ์ (Lv.45)\nHP 1,280 / 1,500 · กด [E] เพื่อสนทนา",
+  },
+  {
+    label: "TH + EN Mixed",
+    text: "Press [Space] กระโดด • Critical Hit +999!\nSave slot 01: ป่าต้องห้าม (Forbidden Forest)",
+  },
+];
+
+export function Step4GamePreview({ project, dict, locale }: Step4GamePreviewProps) {
+  const [text, setText] = useState(TORTURE_PRESETS[0].text);
+  const [fontSize, setFontSize] = useState(32);
+  const [backdrop, setBackdrop] = useState<"dark" | "light" | "checker">("dark");
+  const [showGuides, setShowGuides] = useState(true);
+  const [puaString, setPuaString] = useState("");
+  const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
+  const [overlayPreviewUrl, setOverlayPreviewUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .convertThaiPua(project, text)
+      .then((res) => {
+        if (!cancelled) setPuaString(res);
+      })
+      .catch(() => {});
+
+    api
+      .renderPreview(project, text, fontSize, "open_type_shaped", [255, 255, 255, 255])
+      .then((r) => {
+        if (!cancelled) setOverlayPreviewUrl(`data:image/png;base64,${r.image_base64}`);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [project, text, fontSize]);
+
+  const handleScreenshotUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (screenshotUrl) URL.revokeObjectURL(screenshotUrl);
+    const url = URL.createObjectURL(file);
+    setScreenshotUrl(url);
+  };
+
+  return (
+    <div className="workspace-container">
+      {/* Controls & Torture Presets */}
+      <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+            {TORTURE_PRESETS.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setText(p.text)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <label className="field-label" htmlFor="prev-size">
+                Size
+              </label>
+              <input
+                id="prev-size"
+                type="number"
+                className="input tnum"
+                style={{ inlineSize: "74px" }}
+                min={12}
+                max={96}
+                value={fontSize}
+                onChange={(e) => setFontSize(Number(e.target.value) || 32)}
+              />
+            </div>
+
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={showGuides}
+                onChange={(e) => setShowGuides(e.target.checked)}
+              />
+              <span>{locale === "th" ? "เส้น Safe Zone" : "Safe-Zone Guides"}</span>
+            </label>
+
+            <select
+              aria-label="Preview backdrop"
+              className="select"
+              style={{ width: "auto" }}
+              value={backdrop}
+              onChange={(e) => setBackdrop(e.target.value as "dark" | "light" | "checker")}
+            >
+              <option value="dark">{dict.labels.backdropDark}</option>
+              <option value="light">{dict.labels.backdropLight}</option>
+              <option value="checker">{dict.labels.backdropChecker}</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="preview-text-input">
+            {locale === "th" ? "ข้อความทดสอบในเกม (รองรับพิมพ์ไทย / วางข้อความ)" : "Game Text Sandbox"}
+          </label>
+          <textarea
+            id="preview-text-input"
+            className="textarea thai-text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {/* 3-Way Shaping Comparison */}
+      <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+        <strong style={{ fontSize: "13.5px" }}>{dict.labels.compare3Way}</strong>
+        <div className="grid-3">
+          <PreviewPane
+            project={project}
+            text={text}
+            fontSize={fontSize}
+            mode="open_type_shaped"
+            backdrop={backdrop}
+            showGuides={showGuides}
+            locale={locale}
+            title={dict.labels.modeShaped}
+          />
+          <PreviewPane
+            project={project}
+            text={text}
+            fontSize={fontSize}
+            mode="raw_unshaped"
+            backdrop={backdrop}
+            showGuides={showGuides}
+            locale={locale}
+            title={dict.labels.modeRaw}
+          />
+          <PreviewPane
+            project={project}
+            text={text}
+            fontSize={fontSize}
+            mode="pua_shifted"
+            backdrop={backdrop}
+            showGuides={showGuides}
+            locale={locale}
+            title={dict.labels.modePua}
+          />
+        </div>
+
+        <div className="panel-subtle" style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+          <span className="field-label">
+            {locale === "th" ? "รหัส PUA ที่แปลงแล้ว (สำหรับเกมไม่รองรับ OpenType)" : "Converted PUA Output"}
+          </span>
+          <code className="mono" style={{ fontSize: "12px", wordBreak: "break-all" }}>
+            {Array.from(puaString)
+              .map((c) => {
+                const cp = c.codePointAt(0) || 0;
+                return cp >= 0xe000 ? `\\u${cp.toString(16).toUpperCase()}` : c;
+              })
+              .join("")}
+          </code>
+        </div>
+      </div>
+
+      {/* Game Screenshot Backdrop Overlay */}
+      <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+          <strong style={{ fontSize: "13.5px" }}>{dict.labels.backdropGame}</strong>
+          <label className="btn btn-sm" style={{ cursor: "pointer" }}>
+            <ImagePlus size={13} aria-hidden="true" />
+            <span>{locale === "th" ? "อัปโหลดสกรีนช็อตเกม…" : "Upload Screenshot…"}</span>
+            <input
+              type="file"
+              accept="image/*"
+              style={{ display: "none" }}
+              onChange={handleScreenshotUpload}
+            />
+          </label>
+        </div>
+
+        <div
+          style={{
+            position: "relative",
+            minBlockSize: "220px",
+            borderRadius: "var(--radius-sm)",
+            overflow: "hidden",
+            boxShadow: "var(--shadow-border)",
+            background: "#18181b",
+            display: "grid",
+            placeItems: "end center",
+          }}
+        >
+          {screenshotUrl && (
+            <img
+              src={screenshotUrl}
+              alt="Uploaded game screenshot"
+              style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }}
+            />
+          )}
+          <div
+            style={{
+              position: "relative",
+              margin: "18px",
+              padding: "12px 18px",
+              borderRadius: "var(--radius-sm)",
+              background: "rgba(10, 10, 12, 0.82)",
+              boxShadow: "0 0 0 1px rgba(255,255,255,0.16)",
+              maxInlineSize: "90%",
+              overflowX: "auto",
+            }}
+          >
+            {overlayPreviewUrl && <img src={overlayPreviewUrl} alt="Simulated game dialogue overlay" />}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
